@@ -101,3 +101,61 @@ class Heatmaps:
                 heatmap /= heatmap.max()
             sample['heatmaps'][idx] = torch.from_numpy(heatmap).float()
         return sample
+
+class RandomAffineComposed:
+    def __init__(self, max_scale=0.5, p_scale=0.5,
+                       max_angle=60, p_rot=0.5,
+                       p_trans=0.5):
+        self.max_scale = max_scale
+        self.p_scale = p_scale
+        self.max_angle = max_angle
+        self.p_rot = p_rot
+        self.p_trans = p_trans
+
+    def __call__(self, sample):
+        h, w = sample['img'].shape[:2]
+        cx, cy = w / 2.0, h / 2.0
+
+        apply_scale = np.random.random() < self.p_scale
+        apply_rot   = np.random.random() < self.p_rot
+        apply_trans = np.random.random() < self.p_trans
+
+        if not (apply_scale or apply_rot or apply_trans):
+            return sample
+
+        scale = np.random.uniform(self.max_scale, 1.0) if apply_scale else 1.0
+        angle = np.random.uniform(-self.max_angle, self.max_angle) if apply_rot else 0.0
+
+        M = cv2.getRotationMatrix2D((cx, cy), angle, scale)
+
+        if apply_trans:
+            max_tx = cx * (1 - scale) if apply_scale else cx * 0.25
+            max_ty = cy * (1 - scale) if apply_scale else cy * 0.25
+            M[0, 2] += np.random.uniform(-max_tx, max_tx)
+            M[1, 2] += np.random.uniform(-max_ty, max_ty)
+
+        sample['img'] = cv2.warpAffine(sample['img'], M, (w, h),
+                                        borderMode=cv2.BORDER_REPLICATE,
+                                        borderValue=(0, 0, 0))
+
+        lnds = sample['landmarks'].reshape(-1, 2)
+        ones = np.ones((len(lnds), 1))
+        lnds_h = np.hstack([lnds, ones])
+        sample['landmarks'] = (M @ lnds_h.T).T.reshape(sample['landmarks'].shape)
+
+        return sample
+
+class RandomGaussianBlur:
+    def __init__(self, max_sigma=2.0, p=0.3):
+        self.max_sigma = max_sigma
+        self.p = p
+
+    def __call__(self, sample):
+        if np.random.random() > self.p:
+            return sample
+
+        sigma = np.random.uniform(0.5, self.max_sigma)
+        k = int(sigma * 3) * 2 + 1
+        sample['img'] = cv2.GaussianBlur(sample['img'], (k, k), sigma)
+
+        return sample
