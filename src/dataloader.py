@@ -8,7 +8,7 @@ import numpy as np
 from enum import Enum
 from torch.utils.data import Dataset
 from torchvision import transforms
-from src.transformations import Illumination, CropBbox, ImgPermute, Heatmaps
+from src.transformations import Illumination, CropBbox, ImgPermute, Heatmaps, RandomZoomOut, RandomAffineComposed, RandomGaussianBlur
 
 
 class Mode(Enum):
@@ -79,18 +79,36 @@ class MyDataset(Dataset):
         sample = {'filepath': self.filepaths[idx], 'img': image, 'idx_img': self.img_indices[idx], 'idx_obj': self.obj_indices[idx], 'bbox': self.bboxes[idx], 'landmarks': self.landmarks[idx]}
         # Composes several transforms together
         if self.mode is Mode.TRAIN:
-            ops = [Illumination((0.1, 0.2, 0.2)), CropBbox(self.width, self.height, 0.3), ImgPermute()]
+            #ops = [Illumination((0.1, 0.2, 0.2)), CropBbox(self.width, self.height, 0.3), ImgPermute()]
+            #ops = [Illumination((0.1, 0.2, 0.2)), CropBbox(self.width, self.height, 0.0), ImgPermute()]
+            #ops = [Illumination((0.1, 0.2, 0.2)), 
+            #        RandomZoomOut(max_scale=0.5, p=0.5), 
+            #        CropBbox(self.width, self.height, 0.0), 
+            #        ImgPermute()]
+            ops = [Illumination((0.1, 0.2, 0.2)), 
+                   RandomAffineComposed(max_scale=0.3, p_scale=0.5, max_angle=60, p_rot=0.5, p_trans=0.5), 
+                   RandomGaussianBlur(max_sigma=2.0, p=0.3), 
+                   CropBbox(self.width, self.height, 0.0), 
+                   ImgPermute()]
+
             if self.regressor is Regressor.UNET:
                 ops.append(Heatmaps(3.0))
+
         elif self.mode == Mode.VALID:
-            ops = [CropBbox(self.width, self.height, 0.3), ImgPermute()]
+            #ops = [CropBbox(self.width, self.height, 0.3), ImgPermute()]
+            ops = [CropBbox(self.width, self.height, 0.0), ImgPermute()]
             if self.regressor is Regressor.UNET:
                 ops.append(Heatmaps(3.0))
+
         else:
-            ops = [CropBbox(self.width, self.height, 0.3), ImgPermute()]
+            #ops = [CropBbox(self.width, self.height, 0.3), ImgPermute()]
+            ops = [CropBbox(self.width, self.height, 0.0), ImgPermute()]
+
         sample = transforms.Compose(ops)(sample)
+
         # Normalize landmarks between [0,1]
         if self.mode != Mode.TEST and sample['landmarks'].size > 0:
             sample['landmarks'][:, 0] /= float(self.width)
             sample['landmarks'][:, 1] /= float(self.height)
+
         return sample

@@ -6,6 +6,7 @@ __email__ = 'roberto.valle@upm.es'
 import os
 import sys
 sys.path.append(os.getcwd())
+from pcr_framework.src.annotations import GenericGroup
 import cv2
 import json
 import copy
@@ -51,7 +52,7 @@ def process_frame(composite, filename, show_viewer, save_image, viewer, delay, d
     Process frame and show results.
     """
     # Read annotations
-    ann, pred = GenericVideo(), GenericVideo()
+    ann, pred = GenericGroup(), GenericGroup()
     img_ann = GenericImage(filename)
     img, _ = load_geoimage(img_ann.filename)
     img_ann.tile = np.array([0, 0, img.shape[1], img.shape[0]])

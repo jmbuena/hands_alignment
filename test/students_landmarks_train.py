@@ -5,6 +5,8 @@ __email__ = 'roberto.valle@upm.es'
 
 import os
 import sys
+
+from hands_alignment.src.hands_alignment import HandsAlignment
 sys.path.append(os.getcwd())
 from tqdm import tqdm
 from sklearn.model_selection import train_test_split
@@ -62,12 +64,12 @@ def load_annotations(anns_file):
 
 def main():
     """
-    Students landmarks train script.
+    Hands alignment train script.
     """
     unknown, anns_file = parse_options()
     # Load computer vision components
     composite = Composite()
-    sa = StudentsLandmarks('')
+    sa = HandsAlignment('')
     composite.add(sa)
 
     composite.parse_options(unknown)

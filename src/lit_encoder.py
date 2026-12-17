@@ -61,11 +61,13 @@ class LitEncoder(pl.LightningModule):
         Backbone.VIT: models.maxvit_t
     }
 
-    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True):
+    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True, lr=3e-4, weight_decay=1e-4):
         super().__init__()
         self.num_classes = num_classes
         self.epochs = epochs
         self.batch_size = batch_size
+        self.lr = lr
+        self.weight_decay = weight_decay
         # Encoder architecture
         self.model = self.encoders[backbone](weights='IMAGENET1K_V1' if transfer else None)
         # Replace final layer
@@ -90,7 +92,7 @@ class LitEncoder(pl.LightningModule):
         return self.model(x)
 
     def configure_optimizers(self):
-        opt = AdamW(self.parameters(), lr=3e-4 , weight_decay=0.05)
+        opt = AdamW(self.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         scheduler = CosineAnnealingLR(opt, T_max=self.epochs)
         return {'optimizer': opt, 'lr_scheduler': scheduler}
 

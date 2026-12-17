@@ -55,10 +55,12 @@ class LitUNet(pl.LightningModule):
     """
     Pytorch Lightning wrapper to turn an encoder-decoder into a heatmap regressor.
     """
-    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True):
+    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True, lr=3e-4, weight_decay=0.05):
         super().__init__()
         self.epochs = epochs
         self.batch_size = batch_size
+        self.lr = lr
+        self.weight_decay = weight_decay
         # Using a pretrained UNet architecture
         self.model = smp.Unet(encoder_name='mit_b2' if backbone in [Backbone.VIT] else backbone.value, encoder_weights='imagenet' if transfer else None, encoder_depth=5, decoder_channels=list([256, 128, 96, 80, 64]), in_channels=3)
         # Replace final layer
@@ -68,7 +70,7 @@ class LitUNet(pl.LightningModule):
         return self.model(x)
 
     def configure_optimizers(self):
-        opt = AdamW(self.parameters(), lr=3e-4 , weight_decay=0.05)
+        opt = AdamW(self.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         scheduler = CosineAnnealingLR(opt, T_max=self.epochs)
         return {'optimizer': opt, 'lr_scheduler': scheduler}
 

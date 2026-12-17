@@ -89,14 +89,55 @@ def main():
     composite.load(Modes.TEST)
     spec = importlib.util.find_spec('pcr_framework')
     output_path = os.path.join('pcr_framework' if spec is None else os.path.dirname(spec.origin), 'output')
+
     if show_viewer:
-        viewer = Viewer('students_landmarks_database')
+        viewer = Viewer('hands_alignment_viewer')
+        
     if save_file:
-        ofs = open(output_path+'/results.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet34.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet50.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_unet_resnet50.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_unet_resnet34.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_vit.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18_final.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18_final_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_efficientnet-b0_final.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_efficientnet-b0_final_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_vit_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18_zoomout.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18_zoomout_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18_zoomout2_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18_zoomout2.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_unet_resnet18_final.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_unet_resnet18_final_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18_zoomout3_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_encoder_resnet18_zoomout3.txt', 'w', encoding='utf-8')
+
+        #ofs = open(output_path+'/results_unet_resnet18_zoomout2_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_unet_resnet18_zoomout2.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_unet_resnet18_zoomout3.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_unet_resnet18_zoomout2_softargmax_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18_h2o.txt', 'w', encoding='utf-8')
+        
+        #ofs = open(output_path+'/results_unet_efficientnetb4_zoomout3_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_unet_efficientnetb4_zoomout3.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18_3_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18_3.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18_5_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18_5.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18_6_h2o.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18_6.txt', 'w', encoding='utf-8')
+        #ofs = open(output_path+'/results_transformer_resnet18_7_h2o.txt', 'w', encoding='utf-8')
+        ofs = open(output_path+'/results_transformer_resnet18_7.txt', 'w', encoding='utf-8')
+
     if save_image:
-        viewer = Viewer('students_landmarks_database')
+        viewer = Viewer('hands_alignment_database')
         dirname = os.path.join(output_path, 'images/')
         Path(dirname).mkdir(parents=True, exist_ok=True)
+
     for i in tqdm(range(len(anns)), file=sys.stdout):
         pred = copy.deepcopy(anns[i])
         for img_pred in pred.images:
