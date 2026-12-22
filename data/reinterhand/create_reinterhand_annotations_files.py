@@ -113,11 +113,21 @@ def find_keypoints(capture_dir, frame_idx):
 
 def reinterhand_21_indices(joints):
     joints = np.asarray(joints, dtype=np.float32)
-    if joints.shape[0] == 48:
-        right = [0] + list(range(2, 6)) + list(range(6, 10))
-        right += list(range(10, 14)) + list(range(14, 18)) + list(range(18, 22))
-        left = [24] + list(range(26, 30)) + list(range(30, 34))
-        left += list(range(34, 38)) + list(range(38, 42)) + list(range(42, 46))
+    if joints.shape[0] == 42:
+        right  = [20] # Right wrist center
+        right += list(range(3,-1,-1)) # Thumb (0–3): Tip at 0 down to base/CMC at 3
+        right += list(range(7,3,-1)) # Index (4–7): Tip at 4 down to base/CMC at 7
+        right +=list(range(11,7,-1)) # Middle (8–11): Tip at 8 down to base/CMC at 11
+        right += list(range(15,11,-1)) # Ring (12–15): Tip at 12 down to base/CMC at 15
+        right += list(range(19,15,-1)) # Pinky (16–19): Tip at 16 down to base/CMC at 19
+
+        left  = [41] # Left wrist center
+        left += list(range(24,20,-1)) # Thumb (21–24): Tip at 21 up to base/CMC at 24
+        left += list(range(28,24,-1)) # Index (25–28): Tip at 25 up to base/CMC at 28
+        left += list(range(32,28,-1)) # Middle (29–32): Tip at 29 up to base/CMC at 32
+        left += list(range(36,32,-1)) # Ring (33–36): Tip at 33 up to base/CMC at 36
+        left += list(range(40,36,-1)) # Pinky (37–40): Tip at 37 up to base/CMC at 40
+        
         return joints[right + left]
     if joints.shape[0] == 42:
         return joints
