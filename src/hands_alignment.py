@@ -12,9 +12,16 @@ from torch.utils.data import DataLoader
 from pcr_framework.src.alignment import Alignment
 from src.pcrlogger import PCRLogger
 from src.dataloader import Mode, Regressor, Backbone, MyDataset
+
+import pytorch_lightning as pl
+from pytorch_lightning import loggers as pl_loggers
+from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
+from pytorch_lightning.loggers import WandbLogger 
+import wandb
+
 os.environ['PYTHONHASHSEED'] = '0'
 np.random.seed(42)
-
+        
 
 class HandsAlignment(Alignment):
     """
@@ -72,7 +79,9 @@ class HandsAlignment(Alignment):
         self.lr = args.lr
         self.weight_decay = args.weight_decay
         # TODO: Review image input sizes for different regressors and backbones. For now, we use 224x224 for ViT and 256x256 for others.
-        self.width, self.height = (224, 224) if self.regressor is Regressor.ENCODER and self.backbone in [Backbone.VIT] else (256, 256)
+        self.width, self.height = (224, 224) \
+            if self.regressor is Regressor.ENCODER and \
+               self.backbone in [Backbone.VIT] else (256, 256)
         # if self.database in ['300w_public', '300w_private', '300wlp']:
         #     self.indices = [101, 102, 103, 104, 105, 106, 107, 108, 24, 110, 111, 112, 113, 114, 115, 116, 117, 1, 119, 2, 121, 3, 4, 124, 5, 126, 6, 128, 129, 130, 17, 16, 133, 134, 135, 18, 7, 138, 139, 8, 141, 142, 11, 144, 145, 12, 147, 148, 20, 150, 151, 22, 153, 154, 21, 156, 157, 23, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168]
         # elif self.database in 'cofw':
@@ -92,11 +101,6 @@ class HandsAlignment(Alignment):
             raise ValueError('Database is not implemented')
 
     def train(self, anns_train, anns_valid):
-        import pytorch_lightning as pl
-        from pytorch_lightning import loggers as pl_loggers
-        from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
-        from pytorch_lightning.loggers import WandbLogger 
-        import wandb
 
         # Prepare dataloaders
         dataset_train = MyDataset(anns_train, self.indices, self.regressor, self.width, self.height, Mode.TRAIN)
