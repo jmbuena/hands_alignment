@@ -3,7 +3,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import mediapipe as mp
 
-class DetectorManosMediaPipe:
+class MediaPipeHandsDetector:
     def __init__(self, model_path, num_hands = 2, running_mode = 'IMAGE'):
         mode = getattr(mp.tasks.vision.RunningMode, running_mode)
 
@@ -91,7 +91,7 @@ if not webcam:
 
     imagenCV2 = cv2.imread(rutaImagen)
 
-    detector = DetectorManosMediaPipe(model_path = modelPath, num_hands=2, running_mode='IMAGE')
+    detector = MediaPipeHandsDetector(model_path = modelPath, num_hands=2, running_mode='IMAGE')
 
     deteccion = detector.detectarManos(imagenCV2)
     bbox = detector.obtenerBbox(imagenCV2, deteccion)
@@ -103,7 +103,7 @@ if not webcam:
         print("No se detectaron manos")
 
 else:
-    detector = DetectorManosMediaPipe(modelPath, 2, 'IMAGE')
+    detector = MediaPipeHandsDetector(modelPath, 2, 'IMAGE')
 
     cap = cv2.VideoCapture(0)
     while cap.isOpened():
