@@ -130,7 +130,9 @@ def world_to_image(joints_world, camera_params):
     joints_world = np.asarray(joints_world, dtype=np.float32) / 1000.0
     rotation = np.asarray(camera_params["R"], dtype=np.float32)
     translation = np.asarray(camera_params["t"], dtype=np.float32) / 1000.0
-    joints_camera = (rotation @ (joints_world - translation).T).T
+    # Mugsy parameters store R for camera-to-world; ReInterHand world-to-camera
+    # coordinates therefore use R transposed.
+    joints_camera = (rotation.T @ (joints_world - translation).T).T
 
     projected = np.full((joints_world.shape[0], 2), np.nan, dtype=np.float32)
     valid_depth = joints_camera[:, 2] != 0
