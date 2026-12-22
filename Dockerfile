@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # This is our first build stage, it will not persist in the final image
-FROM ubuntu as intermediate
+FROM ubuntu AS intermediate
 RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p -m 0700 /root/.ssh && ssh-keyscan github.com >> /root/.ssh/known_hosts
 # Download the computer vision framework
@@ -10,8 +10,7 @@ ADD data /hands_alignment/data
 
 # Copy the repository from the previous image
 FROM nvcr.io/nvidia/cuda:12.2.0-base-ubuntu22.04
-ENV LANG=C.UTF-8
-ENV TZ=Europe/Madrid
+ENV LANG=C.UTF-8 TZ=Europe/Madrid
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential wget cmake libgl1-mesa-glx libsm6 libxext6 libglib2.0-dev
 RUN mkdir -p /home/username

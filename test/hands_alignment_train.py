@@ -5,9 +5,13 @@ __email__ = 'roberto.valle@upm.es'
 
 import os
 import sys
+<<<<<<< HEAD:test/hands_alignment_train.py
 
 from hands_alignment.src.hands_alignment import HandsAlignment
 sys.path.append(os.getcwd())
+=======
+sys.path.insert(0, os.getcwd())
+>>>>>>> 43b1749306fcd3b00a6db8eb6d613f80059824b4:test/students_landmarks_train.py
 from tqdm import tqdm
 from sklearn.model_selection import train_test_split
 from pcr_framework.src.constants import Modes
