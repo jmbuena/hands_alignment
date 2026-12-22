@@ -8,7 +8,7 @@ import numpy as np
 from enum import Enum
 from torch.utils.data import Dataset
 from torchvision import transforms
-from src.transformations import Illumination, CropBbox, ImgPermute, Heatmaps, RandomZoomOut, RandomAffineComposed, RandomGaussianBlur
+from src.transformations import Illumination, CropBbox, ImgPermute, Heatmaps, RandomAffineComposed, RandomGaussianBlur
 
 
 class Mode(Enum):
@@ -76,15 +76,15 @@ class MyDataset(Dataset):
         # This is memory efficient because all the images are not stored in the memory at once but read as required
         image = cv2.imread(self.filepaths[idx], cv2.IMREAD_COLOR)
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        sample = {'filepath': self.filepaths[idx], 'img': image, 'idx_img': self.img_indices[idx], 'idx_obj': self.obj_indices[idx], 'bbox': self.bboxes[idx], 'landmarks': self.landmarks[idx]}
+        sample = {'filepath': self.filepaths[idx], 
+                  'img': image, 
+                  'idx_img': self.img_indices[idx], 
+                  'idx_obj': self.obj_indices[idx], 
+                  'bbox': self.bboxes[idx], 
+                  'landmarks': self.landmarks[idx]}
+        
         # Composes several transforms together
         if self.mode is Mode.TRAIN:
-            #ops = [Illumination((0.1, 0.2, 0.2)), CropBbox(self.width, self.height, 0.3), ImgPermute()]
-            #ops = [Illumination((0.1, 0.2, 0.2)), CropBbox(self.width, self.height, 0.0), ImgPermute()]
-            #ops = [Illumination((0.1, 0.2, 0.2)), 
-            #        RandomZoomOut(max_scale=0.5, p=0.5), 
-            #        CropBbox(self.width, self.height, 0.0), 
-            #        ImgPermute()]
             ops = [Illumination((0.1, 0.2, 0.2)), 
                    RandomAffineComposed(max_scale=0.3, p_scale=0.5, max_angle=60, p_rot=0.5, p_trans=0.5), 
                    RandomGaussianBlur(max_sigma=2.0, p=0.3), 
