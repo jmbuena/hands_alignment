@@ -10,7 +10,7 @@ The required dependencies are installed in the [`Dockerfile`](./Dockerfile#L32).
 Generate the train and test annotation files with
 [`data/reinterhand/create_reinterhand_annotations_files.py`](./data/reinterhand/create_reinterhand_annotations_files.py).
 By default, the script reads the ReInterHand database from
-`/home10TB2/ReInterhand` and writes `reinterhand_train_annotations.txt` and
+`./ReInterhand` and writes `reinterhand_train_annotations.txt` and
 `reinterhand_test_annotations.txt` next to the script.
 
 For the default envmap-per-frame split:

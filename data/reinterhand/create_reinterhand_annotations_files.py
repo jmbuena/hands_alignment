@@ -19,7 +19,7 @@ def parse_options():
     parser.add_argument(
         "--database-dir",
         type=Path,
-        default=Path("/home10TB2/ReInterhand"),
+        default=Path("./ReInterhand"),
     )
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument(
