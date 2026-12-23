@@ -9,9 +9,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torchvision.models as models
 import pytorch_lightning as pl
-from torch.optim import AdamW
+from torch.optim import SGD, Adam, AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
-from src.dataloader import Backbone
+from src.reinterhand_dataset import Backbone
 
 
 class WingLoss(nn.Module):
@@ -50,10 +50,10 @@ class LitEncoder(pl.LightningModule):
     Pytorch Lightning wrapper to turn an encoder into a coordinates regressor.
     """
     encoders = {
-        Backbone.RESNET18: models.resnet18, 
-        Backbone.RESNET34: models.resnet34, 
-        Backbone.RESNET50: models.resnet50, 
-        Backbone.RESNET101: models.resnet101, 
+        Backbone.RESNET18: models.resnet18,
+        Backbone.RESNET34: models.resnet34,
+        Backbone.RESNET50: models.resnet50,
+        Backbone.RESNET101: models.resnet101,
         Backbone.RESNET152: models.resnet152,
         Backbone.EFFICIENTNETB0: models.efficientnet_b0,
         Backbone.EFFICIENTNETB1: models.efficientnet_b1,
@@ -66,21 +66,34 @@ class LitEncoder(pl.LightningModule):
         Backbone.VIT: models.maxvit_t
     }
 
-    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True, lr=3e-4, weight_decay=1e-4):
+    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True, lr=3e-4, weight_decay=1e-4, optimizer='adamw', momentum=0.9):
         super().__init__()
         self.num_classes = num_classes
         self.epochs = epochs
         self.batch_size = batch_size
         self.lr = lr
         self.weight_decay = weight_decay
+        self.optimizer_name = optimizer.lower()
+        self.optimizer_momentum = momentum
         # Encoder architecture
         self.model = self.encoders[backbone](weights='IMAGENET1K_V1' if transfer else None)
         # Replace final layer
-        if backbone in [Backbone.RESNET18, Backbone.RESNET34, Backbone.RESNET50, Backbone.RESNET101, Backbone.RESNET152]:
+        if backbone in [Backbone.RESNET18,
+                        Backbone.RESNET34,
+                        Backbone.RESNET50,
+                        Backbone.RESNET101,
+                        Backbone.RESNET152]:
             classifier = 'fc'
             linear_size = list(self.model.children())[-1].in_features
             self.model.fc = nn.Linear(in_features=linear_size, out_features=num_classes*2)
-        elif backbone in [Backbone.EFFICIENTNETB0, Backbone.EFFICIENTNETB1, Backbone.EFFICIENTNETB2, Backbone.EFFICIENTNETB3, Backbone.EFFICIENTNETB4, Backbone.EFFICIENTNETB5, Backbone.EFFICIENTNETB6, Backbone.EFFICIENTNETB7]:
+        elif backbone in [Backbone.EFFICIENTNETB0,
+                          Backbone.EFFICIENTNETB1,
+                          Backbone.EFFICIENTNETB2,
+                          Backbone.EFFICIENTNETB3,
+                          Backbone.EFFICIENTNETB4,
+                          Backbone.EFFICIENTNETB5,
+                          Backbone.EFFICIENTNETB6,
+                          Backbone.EFFICIENTNETB7]:
             classifier = 'classifier.1'
             linear_size = self.model.classifier[1].in_features
             self.model.classifier[1] = nn.Linear(in_features=linear_size, out_features=num_classes*2)
@@ -88,6 +101,7 @@ class LitEncoder(pl.LightningModule):
             classifier = 'classifier.5'
             linear_size = self.model.classifier[5].in_features
             self.model.classifier[5] = nn.Linear(in_features=linear_size, out_features=num_classes*2)
+
         if tune_fc_only:
             for name, param in self.model.named_parameters():
                 if not any(sub in name for sub in [classifier]):
@@ -97,7 +111,18 @@ class LitEncoder(pl.LightningModule):
         return self.model(x)
 
     def configure_optimizers(self):
-        opt = AdamW(self.parameters(), lr=self.lr, weight_decay=self.weight_decay)
+        optimizers = {
+            'adam': Adam,
+            'adamw': AdamW,
+            'sgd': SGD,
+        }
+        if self.optimizer_name not in optimizers:
+            raise ValueError("Unsupported optimizer '{}'. Choose from {}".format(
+                self.optimizer_name, ', '.join(sorted(optimizers))))
+        optimizer_params = {'lr': self.lr, 'weight_decay': self.weight_decay}
+        if self.optimizer_name == 'sgd':
+            optimizer_params['momentum'] = self.optimizer_momentum
+        opt = optimizers[self.optimizer_name](self.parameters(), **optimizer_params)
         scheduler = CosineAnnealingLR(opt, T_max=self.epochs)
         return {'optimizer': opt, 'lr_scheduler': scheduler}
 

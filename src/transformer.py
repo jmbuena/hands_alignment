@@ -7,20 +7,22 @@ import torch.nn as nn
 import torch.nn.functional as F
 import segmentation_models_pytorch as smp
 import pytorch_lightning as pl
-from src.dataloader import Backbone
+from src.reinterhand_dataset import Backbone
 from src.lit_unet import LitUNet
 from src.lit_encoder import WingLoss
-from torch.optim import AdamW
+from torch.optim import SGD, Adam, AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
 
 class LitUnetTransformer(pl.LightningModule):
-    def __init__(self, unet_ckpt, num_classes, backbone, feature_map_size = 256, embedding_dim = 128, epochs=50, batch_size=32, lr=3e-4, weight_decay=0.01):
+    def __init__(self, unet_ckpt, num_classes, backbone, feature_map_size = 256, embedding_dim = 128, epochs=50, batch_size=32, lr=3e-4, weight_decay=0.01, optimizer='adamw', momentum=0.9):
         super().__init__()
-        
+
         # Hiperparámetros
         self.lr = lr
         self.weight_decay = weight_decay
+        self.optimizer_name = optimizer.lower()
+        self.optimizer_momentum = momentum
         self.epochs = epochs
         self.batch_size = batch_size
 
@@ -28,12 +30,12 @@ class LitUnetTransformer(pl.LightningModule):
         self.unet = unet.model
         for param in self.unet.parameters():
             param.requires_grad = False
-        
+
         self.feature_map_size = feature_map_size
-        window_scale = 0.25 
+        window_scale = 0.25
         window_pixels = window_scale * self.feature_map_size # 0.25 * 256 = (64, 64)
         self.window_resolution = 7 # 7 x 7
-        scale = self.window_resolution / self.feature_map_size * (window_pixels - 1) / (self.window_resolution - 1) 
+        scale = self.window_resolution / self.feature_map_size * (window_pixels - 1) / (self.window_resolution - 1)
 
         self.theta_s = nn.Parameter(
             torch.tensor([[scale, 0.0], [0.0, scale]]),
@@ -83,26 +85,26 @@ class LitUnetTransformer(pl.LightningModule):
     def soft_argmax(self, heatmaps):
         # heatmaps: [B, 42, 256, 256]
         B, L, h, w = heatmaps.shape
-        
+
         # Crear coordenadas
         coords_y, coords_x = torch.meshgrid(torch.arange(h), torch.arange(w), indexing='ij')
         coords_x = coords_x.float().to(heatmaps.device)  # [256, 256]
         coords_y = coords_y.float().to(heatmaps.device)  # [256, 256]
-        
+
         # β-softmax sobre dimensiones espaciales
         heatmaps_flat = heatmaps - torch.amax(heatmaps, dim=(-1,-2), keepdim=True)
         e_x = torch.exp(100 * heatmaps_flat)
         heatmap_norm = e_x / e_x.sum(dim=(-1,-2), keepdim=True)  # [B, 42, 256, 256]
-        
+
         # Centro de masa
         x_esperada = torch.sum(coords_x * heatmap_norm, dim=(-1,-2))  # [B, 42]
         y_esperada = torch.sum(coords_y * heatmap_norm, dim=(-1,-2))  # [B, 42]
-        
+
         return torch.stack([x_esperada, y_esperada], dim=-1)  # [B, 42, 2]
 
     def extract_embedding(self, feature_map, coords_landmarks):
         visual_emb = self.extract_feature_map_embedding(feature_map, coords_landmarks)
-        
+
         distances = self.positional_encoding_distances(coords_landmarks)
         positional_emb = self.relative_positional_encoding(distances)
 
@@ -119,10 +121,10 @@ class LitUnetTransformer(pl.LightningModule):
 
         # Escala
         theta_s = self.theta_s.repeat(B * L, 1, 1) # Copia la matriz de escala [2, 2] para cada landmarks de cada imagen del batch
-        
+
         # Matriz final
         theta = torch.cat((theta_s, theta_trl), dim=-1) # [B * L, 2, 3]
-        
+
         # AFFINE GRID
         _, C, _, _ = feature_map.shape
         grid = F.affine_grid(theta, (B * L, C, self.window_resolution, self.window_resolution), align_corners=True) #[B * 42, 7, 7, 2]
@@ -145,13 +147,24 @@ class LitUnetTransformer(pl.LightningModule):
         pts_a = coords_landmarks.unsqueeze(-2).repeat(1, 1, L, 1)
         ptos_b = pts_a.transpose(1, 2)
         distances = pts_a - ptos_b # [B, L , L, 2]
-        distances = distances / self.feature_map_size  
+        distances = distances / self.feature_map_size
         distances = distances[: , self.diagonal_mask, :].reshape(B, L, -1) # [B, L, 2 * (L - 1)]
         return distances
-    
+
     def configure_optimizers(self):
         params = filter(lambda p: p.requires_grad, self.parameters())
-        opt = AdamW(params, lr=self.lr, weight_decay=self.weight_decay)
+        optimizers = {
+            'adam': Adam,
+            'adamw': AdamW,
+            'sgd': SGD,
+        }
+        if self.optimizer_name not in optimizers:
+            raise ValueError("Unsupported optimizer '{}'. Choose from {}".format(
+                self.optimizer_name, ', '.join(sorted(optimizers))))
+        optimizer_params = {'lr': self.lr, 'weight_decay': self.weight_decay}
+        if self.optimizer_name == 'sgd':
+            optimizer_params['momentum'] = self.optimizer_momentum
+        opt = optimizers[self.optimizer_name](params, **optimizer_params)
         scheduler = CosineAnnealingLR(opt, T_max=self.epochs)
         return {'optimizer': opt, 'lr_scheduler': scheduler}
 
@@ -193,7 +206,7 @@ if __name__ == '__main__':
         backbone=Backbone.RESNET34
     ).cuda()
     print("Modelo cargado correctamente")
-    
+
     congelada = all(not p.requires_grad for p in model.unet.parameters())
     print(f"U-Net congelada: {congelada}")
 

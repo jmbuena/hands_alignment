@@ -5,19 +5,19 @@ __email__ = 'roberto.valle@upm.es'
 
 import os
 import sys
-<<<<<<< HEAD:test/hands_alignment_test.py
-sys.path.append(os.getcwd())
+from pathlib import Path
+
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from hands_alignment.src.hands_alignment import HandsAlignment
 from pcr_framework.src.annotations import GenericGroup
-=======
-sys.path.insert(0, os.getcwd())
->>>>>>> 43b1749306fcd3b00a6db8eb6d613f80059824b4:test/students_landmarks_test.py
 import cv2
 import json
 import copy
 import argparse
 import numpy as np
 import importlib.util
-from pathlib import Path
 from scipy.spatial.transform import Rotation
 from pcr_framework.src.constants import Modes
 from pcr_framework.src.composite import Composite
@@ -26,8 +26,6 @@ from pcr_framework.src.annotations import GenericVideo, GenericImage, PersonObje
 from pcr_framework.src.viewer import Viewer
 from pcr_framework.src.utils import load_geoimage
 from pcr_framework.regression.alignment.landmarks import lps
-from src.students_landmarks import StudentsLandmarks
-
 image_extensions = ('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff')
 video_extensions = ('mp4', 'avi', 'mkv')
 
@@ -43,12 +41,25 @@ def parse_options():
                         help='Show results visually.')
     parser.add_argument('--save-image', '-i', dest='save_image', action="store_true",
                         help='Save processed images.')
+    parser.add_argument('--experiment',
+                        help='Experiment subdirectory under hands_alignment/experiments.')
+    parser.add_argument('--experiment-config',
+                        help='Path to an experiment config JSON file.')
     args, unknown = parser.parse_known_args()
+    if not args.experiment and not args.experiment_config:
+        parser.error('one of --experiment or --experiment-config is required')
+    if args.experiment and args.experiment_config:
+        parser.error('--experiment and --experiment-config are mutually exclusive')
+    experiment_args = (
+        ['--experiment', args.experiment]
+        if args.experiment
+        else ['--experiment-config', args.experiment_config]
+    )
     print(parser.format_usage())
     input_data = args.input_data
     show_viewer = args.show_viewer
     save_image = args.save_image
-    return unknown, input_data, show_viewer, save_image
+    return experiment_args + unknown, input_data, show_viewer, save_image
 
 
 def process_frame(composite, filename, show_viewer, save_image, viewer, delay, dirname):
@@ -98,7 +109,7 @@ def process_frame(composite, filename, show_viewer, save_image, viewer, delay, d
 
 def main():
     """
-    Students landmarks test script.
+    Hands alignment test script.
     """
     unknown, input_data, show_viewer, save_image = parse_options()
 
@@ -131,13 +142,13 @@ def main():
 
     # Load vision components
     composite = Composite()
-    sa = StudentsLandmarks('')
+    sa = HandsAlignment('')
     composite.add(sa)
     composite.parse_options(unknown)
     composite.load(Modes.TEST)
     spec = importlib.util.find_spec('pcr_framework')
     output_path = os.path.join('pcr_framework' if spec is None else os.path.dirname(spec.origin), 'output')
-    viewer = Viewer('students_landmarks_test')
+    viewer = Viewer('hands_alignment_test')
     dirname = os.path.join(output_path, 'images/')
     Path(dirname).mkdir(parents=True, exist_ok=True)
 
@@ -162,7 +173,7 @@ def main():
             idx += 1
             process_frame(composite, filename, show_viewer, save_image, viewer, 1, dirname)
         capture.release()
-    print('End of students_landmarks_test')
+    print('End of hands_alignment_test')
 
 
 if __name__ == '__main__':

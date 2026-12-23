@@ -1,0 +1,75 @@
+{
+  "database": "reinterhand",
+  "gpu": [1],
+  "regressor": "UNET",
+  "backbone": "resnet18",
+  "data": {
+    "database_dir": "/home10TB2/ReInterhand",
+    "width": 128,
+    "height": 128,
+    "num_workers": 8,
+    "persistent_workers": true,
+    "pin_memory": true,
+    "train_shuffle": true,
+    "valid_shuffle": false,
+    "drop_last": "single_sample",
+    "valid_drop_last": false,
+    "validation_fraction": 0.1,
+    "split_random_seed": 1
+  },
+  "training": {
+    "batch_size": 64,
+    "epochs": 50,
+    "patience": 20
+  },
+  "optimizer": {
+    "name": "adamw",
+    "lr": 0.0001,
+    "weight_decay": 0.01,
+    "momentum": 0.9  },
+  "model": {
+    "transfer": true,
+    "tune_fc_only": false,
+    "summary": {
+      "depth": 5,
+      "columns": ["input_size", "output_size", "num_params", "kernel_size"]
+    }
+  },
+  "runtime": {
+    "float32_matmul_precision": "medium"
+  },
+  "trainer": {
+    "accelerator": "auto",
+    "precision": "16-mixed",
+    "enable_progress_bar": false,
+    "deterministic": true,
+    "gradient_clip_val": null
+  },
+  "logging": {
+    "tensorboard": {
+      "enabled": true,
+      "subdir": "logs",
+      "default_hp_metric": false
+    },
+    "pcr": {
+      "enabled": true
+    },
+    "wandb": {
+      "enabled": false,
+      "project": null,
+      "entity": null,
+      "name": null,
+      "config": null
+    }
+  },
+  "checkpoints": {
+    "dir": "ckpt",
+    "resume": "last.ckpt",
+    "test_checkpoint": "best.ckpt",
+    "filename": "{epoch}-{val_loss:.5f}",
+    "monitor": "val_loss",
+    "mode": "min",
+    "save_last": true,
+    "save_top_k": 1
+  }
+}

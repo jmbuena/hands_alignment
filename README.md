@@ -4,6 +4,32 @@
 The required dependencies are installed in the [`Dockerfile`](./Dockerfile#L32).
 
 #### Usage
+
+### Generate ReInterHand annotations
+
+Generate the train and test annotation files with
+[`data/reinterhand/create_reinterhand_annotations_files.py`](./data/reinterhand/create_reinterhand_annotations_files.py).
+By default, the script reads the ReInterHand database from
+`/home10TB2/ReInterhand` and writes `reinterhand_train_annotations.txt` and
+`reinterhand_test_annotations.txt` next to the script.
+
+For the default envmap-per-frame split:
+
+```
+> cd hands_alignment
+> python data/reinterhand/create_reinterhand_annotations_files.py \
+    --database-dir /home10TB2/ReInterhand \
+    --output-dir data/reinterhand
+```
+
+Use `--envmap-mode envmap_per_segment` to process the other supported envmap
+layout. Capture and subject selection can be restricted with
+`--train-subjects`, `--test-subjects`, `--train-captures`,
+`--test-captures`, or `--test-capture-ids`. The script writes both files
+atomically and reports missing keypoints/cameras skipped for each split.
+Use `--check-counts` to require the official counts (365940 train and 126640
+test images).
+
 ```
 usage: hands_alignment_test.py [-h] [--input-data INPUT_DATA] [--show-viewer] [--save-image]
 ```
@@ -19,23 +45,29 @@ usage: Alignment --database DATABASE
 
 * Use the --database option to select the database model.
 ```
-usage: HandsAligment [--gpu GPU] --regressor {encoder,unet} --backbone {resnet18,resnet34,resnet50,resnet101,resnet152,efficientnet-b0,efficientnet-b1,efficientnet-b2,efficientnet-b3,efficientnet-b4,efficientnet-b5,efficientnet-b6,efficientnet-b7,vit} [--batch-size BATCH_SIZE] [--epochs EPOCHS] [--patience PATIENCE]
+usage: HandsAlignment (--experiment NAME | --experiment-config PATH)
 ```
 
-* Use the --gpu option to set the GPU identifier (negative value indicates CPU mode).
+Training parameters are read from the selected experiment's `config.json`.
+Select a named experiment under `hands_alignment/experiments/`:
 
-* Use the --regressor option to set the regressor model.
-
-* Use the --backbone option to set the backbone architecture.
-
-* Use the --batch-size option to set the number of images in each mini-batch.
-
-* Use the --epochs option to set the number of sweeps over the dataset to train.
-
-* Use the --patience option to set number of epochs with no improvement after which training will be stopped.
 ```
-> python test/hands_alignment_train.py --anns-file wflw_ann_train.txt --database wflw --gpu 0 --regressor encoder --backbone resnet50 --batch-size 64 --epochs 100 --patience 20
+> cd hands_alignment
+> python test/hands_alignment_train.py --anns-file data/reinterhand/reinterhand_train_annotations.txt --experiment experiments/unet_heatmaps/config.json
 ```
+
+Or select an explicit config:
+
+```
+> cd hands_alignment
+> python test/hands_alignment_train.py --anns-file data/reinterhand/reinterhand_train_annotations.txt --experiment-config /path/to/experiment/config.json
+```
+
+The experiment directory contains the config and receives TensorBoard logs,
+checkpoints, and other configured training outputs. See
+`experiments/example/config.json` for the available settings.
+The `optimizer` section selects the optimizer with `name` (`adamw`, `adam`,
+or `sgd`) and configures learning rate, weight decay, and SGD momentum.
 ```
 > python test/hands_alignment_test.py --input-data test/example.tif --database wflw --gpu 0 --regressor encoder --backbone resnet50 --save-image
 ```

@@ -5,10 +5,37 @@ __email__ = 'roberto.valle@upm.es'
 
 import cv2
 import numpy as np
+import os
+from contextlib import contextmanager
 from enum import Enum
+from pathlib import Path
 from torch.utils.data import Dataset
 from torchvision import transforms
 from src.transformations import Illumination, CropBbox, ImgPermute, Heatmaps, RandomAffineComposed, RandomGaussianBlur
+
+
+@contextmanager
+def suppress_native_stderr():
+    """Temporarily hide diagnostics written directly to stderr by image codecs."""
+    try:
+        saved_stderr = os.dup(2)
+    except OSError:
+        yield
+        return
+
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, 2)
+        yield
+    finally:
+        os.dup2(saved_stderr, 2)
+        os.close(saved_stderr)
+        os.close(devnull)
+
+
+def read_image_silently(filepath):
+    with suppress_native_stderr():
+        return cv2.imread(filepath, cv2.IMREAD_COLOR)
 
 
 class Mode(Enum):
@@ -39,16 +66,31 @@ class Backbone(Enum):
     VIT = 'vit'
 
 
-class MyDataset(Dataset):
+class ReInterHandDataset(Dataset):
     """
     Create a dataset class for our face landmarks data sets.
     """
-    def __init__(self, anns, indices, regressor, width, height, mode: Mode):
+    def __init__(self, anns, indices, regressor, width, height, mode: Mode,
+                 row_indices=None, database_dir=None):
         self.regressor = regressor
         self.indices = indices
         self.width = width
         self.height = height
         self.mode = mode
+        self.row_indices = None
+        self.annotation_file = None
+        self.database_dir = Path(database_dir) if database_dir else None
+        self.row_offsets = None
+
+        if isinstance(anns, (str, Path)):
+            self.annotation_file = Path(anns)
+            self.row_offsets = self._read_row_offsets()
+            all_indices = list(range(len(self.row_offsets)))
+            self.row_indices = (
+                all_indices if row_indices is None else list(row_indices)
+            )
+            return
+
         # Set data information
         self.img_indices, self.obj_indices, self.filepaths, self.bboxes, self.landmarks, self.masks = [], [], [], [], [], []
         for ann in anns:
@@ -73,41 +115,175 @@ class MyDataset(Dataset):
                         self.landmarks.append(np.array([]))
                         self.masks.append(np.array([]))
 
+    def _read_row_offsets(self):
+        offsets = []
+        with self.annotation_file.open('rb') as annotation_file:
+            for line in annotation_file:
+                if not line.strip():
+                    continue
+                if line.startswith(b'@;'):
+                    continue
+                offsets.append(annotation_file.tell() - len(line))
+        return offsets
+
+    def _build_annotation(self, line):
+        from PIL import Image
+        from pcr_framework.regression.alignment.landmarks import (
+            HandLandmarkPart,
+            lps,
+        )
+        from pcr_framework.src.annotations import (
+            GenericImage,
+            GenericLandmark,
+            GenericVideo,
+            PersonObject,
+        )
+
+        fields = line.strip().split(';')
+        if len(fields) != 85:
+            raise ValueError(
+                'Expected 85 ReInterHand annotation fields, got {}'.format(
+                    len(fields)
+                )
+            )
+        database_dir = self.database_dir or Path('/home10TB2/ReInterhand')
+        image_path = database_dir / fields[0]
+        if not image_path.is_file():
+            raise FileNotFoundError('ReInterHand image does not exist: {}'.format(image_path))
+
+        right_parts = (
+            [HandLandmarkPart.RWRIST]
+            + [HandLandmarkPart.RTHUMB] * 4
+            + [HandLandmarkPart.RINDEX] * 4
+            + [HandLandmarkPart.RMIDDLE] * 4
+            + [HandLandmarkPart.RRING] * 4
+            + [HandLandmarkPart.RPINKY] * 4
+        )
+        left_parts = (
+            [HandLandmarkPart.LWRIST]
+            + [HandLandmarkPart.LTHUMB] * 4
+            + [HandLandmarkPart.LINDEX] * 4
+            + [HandLandmarkPart.LMIDDLE] * 4
+            + [HandLandmarkPart.LRING] * 4
+            + [HandLandmarkPart.LPINKY] * 4
+        )
+        with suppress_native_stderr():
+            width, height = Image.open(image_path).size
+        sequence = GenericVideo()
+        framework_image = GenericImage(str(image_path))
+        framework_image.tile = np.array([0, 0, width, height])
+        person = PersonObject()
+        person.bb = (0, 0, width, height)
+        coordinates = fields[1:]
+        for label, (part, coordinate_index) in enumerate(
+                zip(right_parts + left_parts, range(0, len(coordinates), 2))):
+            person.add_landmark(
+                GenericLandmark(
+                    label,
+                    part,
+                    (float(coordinates[coordinate_index]),
+                     float(coordinates[coordinate_index + 1]),
+                     ),
+                    True,
+                ),
+                lps[type(part)],
+            )
+        framework_image.add_object(person)
+        sequence.add_image(framework_image)
+        return sequence
+
     def __len__(self):
-        # Returns the length of the dataset
+        if self.row_indices is not None:
+            return len(self.row_indices)
         return len(self.filepaths)
 
     def __getitem__(self, idx):
+        if self.annotation_file is not None:
+            last_error = None
+            for attempt in range(len(self.row_indices)):
+                dataset_index = (idx + attempt) % len(self.row_indices)
+                row_index = self.row_indices[dataset_index]
+                try:
+                    with self.annotation_file.open('rb') as annotation_file:
+                        annotation_file.seek(self.row_offsets[row_index])
+                        line = annotation_file.readline().decode('utf-8')
+                    ann = self._build_annotation(line)
+                    img_ann = ann.images[0]
+                    obj_ann = img_ann.objects[0]
+                    filepath = img_ann.filename
+                    bbox = np.array(obj_ann.bb, dtype=np.float32)
+                    landmark_map = {
+                        landmark.label: landmark.pos
+                        for landmarks_by_part in obj_ann.landmarks.values()
+                        for landmarks in landmarks_by_part.values()
+                        for landmark in landmarks
+                    }
+                    landmarks = np.zeros((len(self.indices), 2), dtype=np.float32)
+                    mask = np.zeros(len(self.indices), dtype=np.float32)
+                    for i, landmark_index in enumerate(self.indices):
+                        if landmark_index in landmark_map:
+                            landmarks[i] = landmark_map[landmark_index]
+                            mask[i] = 1.0
+
+                    image = read_image_silently(filepath)
+                    if image is None or image.size == 0:
+                        raise OSError(
+                            'Could not decode image for annotation row {}: {}'.format(
+                                row_index + 1, filepath
+                            )
+                        )
+                    break
+                except (OSError, IOError, ValueError, IndexError, cv2.error) as error:
+                    last_error = error
+                    # import sys
+                    # print(
+                    #     'Skipping unreadable ReInterHand sample '
+                    #     '(row {}, dataset index {}): {}'.format(
+                    #         row_index + 1, dataset_index, error
+                    #     ),
+                    #     file=sys.stderr,
+                    # )
+            else:
+                raise RuntimeError(
+                    'No readable ReInterHand samples remain in this dataset'
+                ) from last_error
+        else:
+            filepath = self.filepaths[idx]
+            bbox = self.bboxes[idx]
+            landmarks = self.landmarks[idx]
+            mask = self.masks[idx] if self.mode != Mode.TEST else np.zeros(len(self.indices), dtype=np.float32)
+            image = read_image_silently(filepath)
+            if image is None or image.size == 0:
+                raise OSError('Could not decode image: {}'.format(filepath))
+
         # Load image
         # This is memory efficient because all the images are not stored in the memory at once but read as required
-        image = cv2.imread(self.filepaths[idx], cv2.IMREAD_COLOR)
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        sample = {'filepath': self.filepaths[idx], 
-                  'img': image, 
-                  'idx_img': self.img_indices[idx], 
-                  'idx_obj': self.obj_indices[idx], 
-                  'bbox': self.bboxes[idx], 
-                  'landmarks': self.landmarks[idx]}
-        
+        sample = {'filepath': filepath,
+                  'img': image,
+                  'idx_img': 0,
+                  'idx_obj': 0,
+                  'bbox': bbox,
+                  'landmarks': landmarks,
+                  'mask': mask}
+
         # Composes several transforms together
         if self.mode is Mode.TRAIN:
-            ops = [Illumination((0.1, 0.2, 0.2)), 
-                   RandomAffineComposed(max_scale=0.3, p_scale=0.5, max_angle=60, p_rot=0.5, p_trans=0.5), 
-                   RandomGaussianBlur(max_sigma=2.0, p=0.3), 
-                   CropBbox(self.width, self.height, 0.0), 
+            ops = [Illumination((0.1, 0.2, 0.2)),
+                   RandomAffineComposed(max_scale=0.3, p_scale=0.5, max_angle=60, p_rot=0.5, p_trans=0.5),
+                   RandomGaussianBlur(max_sigma=2.0, p=0.3),
+                   CropBbox(self.width, self.height, 0.0),
                    ImgPermute()]
 
             if self.regressor is Regressor.UNET:
                 ops.append(Heatmaps(3.0))
 
         elif self.mode == Mode.VALID:
-            #ops = [CropBbox(self.width, self.height, 0.3), ImgPermute()]
             ops = [CropBbox(self.width, self.height, 0.0), ImgPermute()]
             if self.regressor is Regressor.UNET:
                 ops.append(Heatmaps(3.0))
 
         else:
-            #ops = [CropBbox(self.width, self.height, 0.3), ImgPermute()]
             ops = [CropBbox(self.width, self.height, 0.0), ImgPermute()]
 
         sample = transforms.Compose(ops)(sample)
