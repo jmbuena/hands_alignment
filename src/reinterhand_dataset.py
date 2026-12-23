@@ -6,6 +6,7 @@ __email__ = 'roberto.valle@upm.es'
 import cv2
 import numpy as np
 import os
+import random
 from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
@@ -71,7 +72,7 @@ class ReInterHandDataset(Dataset):
     Create a dataset class for our face landmarks data sets.
     """
     def __init__(self, anns, indices, regressor, width, height, mode: Mode,
-                 row_indices=None, database_dir=None):
+                 row_indices=None, database_dir=None, preload_images=0):
         self.regressor = regressor
         self.indices = indices
         self.width = width
@@ -81,6 +82,8 @@ class ReInterHandDataset(Dataset):
         self.annotation_file = None
         self.database_dir = Path(database_dir) if database_dir else None
         self.row_offsets = None
+        self.preload_images_limit = max(0, preload_images)
+        self.preloaded_images = {}
 
         if isinstance(anns, (str, Path)):
             self.annotation_file = Path(anns)
@@ -89,6 +92,8 @@ class ReInterHandDataset(Dataset):
             self.row_indices = (
                 all_indices if row_indices is None else list(row_indices)
             )
+            if self.preload_images_limit > 0:
+                self._preload_images(self.preload_images_limit)
             return
 
         # Set data information
@@ -125,6 +130,93 @@ class ReInterHandDataset(Dataset):
                     continue
                 offsets.append(annotation_file.tell() - len(line))
         return offsets
+
+    def _preload_images(self, requested_count):
+        database_dir = self.database_dir or Path('/home10TB2/ReInterhand')
+        corrupt_count = 0
+
+        with self.annotation_file.open('rb') as annotation_file:
+            for dataset_index in self.row_indices:
+                if len(self.preloaded_images) >= requested_count:
+                    break
+                row_offset = self.row_offsets[dataset_index]
+                annotation_file.seek(row_offset)
+                line = annotation_file.readline().decode('utf-8')
+                fields = line.strip().split(';')
+                if not fields:
+                    continue
+
+                image_path = database_dir / fields[0]
+                image_key = str(image_path)
+                if image_key in self.preloaded_images:
+                    continue
+
+                image = read_image_silently(image_key)
+                if image is None or image.size == 0:
+                    corrupt_count += 1
+                    continue
+                self.preloaded_images[image_key] = image
+
+        decoded_bytes = sum(image.nbytes for image in self.preloaded_images.values())
+        print(
+            'ReInterHand preload: {} images, {:.2f} GiB; '
+            '{} inspected rows skipped as unreadable'.format(
+                len(self.preloaded_images),
+                decoded_bytes / (1024 ** 3),
+                corrupt_count,
+            )
+        )
+
+    def _get_image(self, filepath):
+        image_key = str(filepath)
+        image = self.preloaded_images.get(image_key)
+
+        # A cache entry should never normally contain None/empty data, but
+        # removing it keeps the cache safe if a file or shared dataset object
+        # becomes invalid at runtime.
+        if image is not None and image.size == 0:
+            del self.preloaded_images[image_key]
+            image = None
+
+        if image is None:
+            image = read_image_silently(filepath)
+            if image is None or image.size == 0:
+                self.preloaded_images.pop(image_key, None)
+                return None
+
+            if self.preload_images_limit > 0:
+                if len(self.preloaded_images) >= self.preload_images_limit:
+                    cached_key = random.choice(tuple(self.preloaded_images))
+                    self.unload_preloaded_image(cached_key)
+                self.preloaded_images[image_key] = image
+
+        return image
+
+    def unload_preloaded_image(self, filepath):
+        """Release a preloaded decoded image and return whether it was cached."""
+        return self.preloaded_images.pop(str(filepath), None) is not None
+
+    def _landmarks_bbox(self, landmarks, mask, fallback_bbox):
+        landmarks = np.asarray(landmarks, dtype=np.float32)
+        mask = np.asarray(mask, dtype=np.float32)
+        if landmarks.size == 0 or landmarks.ndim != 2 or landmarks.shape[1] != 2:
+            return np.asarray(fallback_bbox, dtype=np.float32)
+
+        if mask.size == landmarks.shape[0]:
+            valid = mask.astype(bool)
+        else:
+            valid = np.ones(landmarks.shape[0], dtype=bool)
+        valid &= np.isfinite(landmarks).all(axis=1)
+        if not np.any(valid):
+            return np.asarray(fallback_bbox, dtype=np.float32)
+
+        visible_landmarks = landmarks[valid]
+        return np.array([
+            visible_landmarks[:, 0].min(),
+            visible_landmarks[:, 1].min(),
+            visible_landmarks[:, 0].max(),
+            visible_landmarks[:, 1].max(),
+        ], dtype=np.float32)
 
     def _build_annotation(self, line):
         from PIL import Image
@@ -225,7 +317,7 @@ class ReInterHandDataset(Dataset):
                             landmarks[i] = landmark_map[landmark_index]
                             mask[i] = 1.0
 
-                    image = read_image_silently(filepath)
+                    image = self._get_image(filepath)
                     if image is None or image.size == 0:
                         raise OSError(
                             'Could not decode image for annotation row {}: {}'.format(
@@ -252,13 +344,14 @@ class ReInterHandDataset(Dataset):
             bbox = self.bboxes[idx]
             landmarks = self.landmarks[idx]
             mask = self.masks[idx] if self.mode != Mode.TEST else np.zeros(len(self.indices), dtype=np.float32)
-            image = read_image_silently(filepath)
+            image = self._get_image(filepath)
             if image is None or image.size == 0:
                 raise OSError('Could not decode image: {}'.format(filepath))
 
         # Load image
         # This is memory efficient because all the images are not stored in the memory at once but read as required
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        bbox = self._landmarks_bbox(landmarks, mask, bbox)
         sample = {'filepath': filepath,
                   'img': image,
                   'idx_img': 0,
@@ -269,22 +362,22 @@ class ReInterHandDataset(Dataset):
 
         # Composes several transforms together
         if self.mode is Mode.TRAIN:
-            ops = [Illumination((0.1, 0.2, 0.2)),
+            ops = [CropBbox(self.width, self.height, 0.3, bbox=bbox),
+                   Illumination((0.1, 0.2, 0.2)),
                    RandomAffineComposed(max_scale=0.3, p_scale=0.5, max_angle=60, p_rot=0.5, p_trans=0.5),
                    RandomGaussianBlur(max_sigma=2.0, p=0.3),
-                   CropBbox(self.width, self.height, 0.0),
                    ImgPermute()]
 
             if self.regressor is Regressor.UNET:
                 ops.append(Heatmaps(3.0))
 
         elif self.mode == Mode.VALID:
-            ops = [CropBbox(self.width, self.height, 0.0), ImgPermute()]
+            ops = [CropBbox(self.width, self.height, 0.3, bbox=bbox), ImgPermute()]
             if self.regressor is Regressor.UNET:
                 ops.append(Heatmaps(3.0))
 
         else:
-            ops = [CropBbox(self.width, self.height, 0.0), ImgPermute()]
+            ops = [CropBbox(self.width, self.height, 0.3, bbox=bbox), ImgPermute()]
 
         sample = transforms.Compose(ops)(sample)
 

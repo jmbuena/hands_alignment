@@ -29,42 +29,63 @@ class Illumination:
 
 
 class CropBbox:
-    def __init__(self, width, height, bbox_scale):
+    def __init__(self, width, height, bbox_scale, bbox=None):
         self.width = width
         self.height = height
         self.bbox_scale = bbox_scale
+        self.bbox = None if bbox is None else np.asarray(bbox, dtype=np.float32)
 
     def __call__(self, sample):
-        bbox = sample['bbox']
+        bbox = self.bbox if self.bbox is not None else np.asarray(sample['bbox'], dtype=np.float32)
         bbox_width = bbox[2]-bbox[0]
         bbox_height = bbox[3]-bbox[1]
         # Squared bbox required
         max_size = max(bbox_width, bbox_height)
         shift = (float(max_size-bbox_width)/2.0, float(max_size-bbox_height)/2.0)
-        bbox_squared = (bbox[0]-shift[0], bbox[1]-shift[1], bbox[2]+shift[0], bbox[3]+shift[1])
+        bbox_squared = (bbox[0]-shift[0], bbox[1]-shift[1], 
+                        bbox[2]+shift[0], bbox[3]+shift[1])
         # import copy
         # aux = copy.deepcopy(sample['img'])
         # cv2.rectangle(aux, (int(bbox[0]), int(bbox[1])), (int(bbox[2]), int(bbox[3])), (0, 255, 0))
         # Enlarge bounding box
         shift = max_size*self.bbox_scale
-        bbox_enlarged = (bbox_squared[0]-shift, bbox_squared[1]-shift, bbox_squared[2]+shift, bbox_squared[3]+shift)
+        bbox_enlarged = (bbox_squared[0]-shift, bbox_squared[1]-shift, 
+                         bbox_squared[2]+shift, bbox_squared[3]+shift)
         sample['bbox_enlarged'] = torch.tensor(bbox_enlarged)
         # cv2.rectangle(aux, (int(bbox_enlarged[0]), int(bbox_enlarged[1])), (int(bbox_enlarged[2]), int(bbox_enlarged[3])), (255, 255, 0))
         # cv2.imshow('aa', cv2.cvtColor(aux, cv2.COLOR_BGR2RGB))
+        
         # Project image
-        T = np.zeros((2, 3), dtype=np.float32)
-        T[0, 0], T[0, 1], T[0, 2] = 1, 0, -bbox_enlarged[0]
-        T[1, 0], T[1, 1], T[1, 2] = 0, 1, -bbox_enlarged[1]
-        bbox_width = bbox_enlarged[2]-bbox_enlarged[0]
-        bbox_height = bbox_enlarged[3]-bbox_enlarged[1]
-        S = np.matrix([[self.width/bbox_width, 0, 0], [0, self.height/bbox_height, 0]], dtype=np.float32)
-        face_translated = cv2.warpAffine(sample['img'], T, (int(round(bbox_width)), int(round(bbox_height))))
-        sample['img'] = cv2.warpAffine(face_translated, S, (self.width, self.height))
+        T = np.eye(3, dtype=np.float32)
+        T[0,2]  = -bbox_enlarged[0] 
+        T[1,2]  = -bbox_enlarged[1]
+
+        bbox_width = bbox_enlarged[2]-bbox_enlarged[0] + 1
+        bbox_height = bbox_enlarged[3]-bbox_enlarged[1] + 1     
+        S = np.matrix([[self.width/bbox_width, 0, 0], 
+                       [0, self.height/bbox_height, 0],
+                       [0, 0, 1]],
+                        dtype=np.float32)
+        ST = S @ T
+
+        # Needs to use warpAffine to avoid cropping the image when 
+        # the bounding box is out of the image boundaries. It also 
+        # deals with the black borders by replicating the border pixels.
+        sample['img'] = cv2.warpAffine(sample['img'], 
+                                       ST[0:2, :], 
+                                       (self.width, self.height), 
+                                       borderMode=cv2.BORDER_REPLICATE)
+        
         # Project landmarks
         num_landmarks = len(sample['landmarks'])
         if num_landmarks > 0:
-            lnds_translated = np.transpose(T.dot(np.transpose(cv2.convertPointsToHomogeneous(sample['landmarks']).reshape(num_landmarks, 3))))
-            sample['landmarks'] = np.transpose(S.dot(np.transpose(cv2.convertPointsToHomogeneous(lnds_translated).reshape(num_landmarks, 3))))
+            # lnds_translated = np.transpose(T.dot(np.transpose(cv2.convertPointsToHomogeneous(sample['landmarks']).reshape(num_landmarks, 3))))
+            # sample['landmarks'] = np.transpose(S.dot(np.transpose(cv2.convertPointsToHomogeneous(lnds_translated).reshape(num_landmarks, 3))))
+            lnds = ST @ cv2.convertPointsToHomogeneous(sample['landmarks']).reshape(num_landmarks, 3).T
+            lnds = lnds.T
+            sample['landmarks'] = lnds[:,:2]
+
+
         # for lnd in sample['landmarks']:
         #     pt = np.array(lnd, dtype=int)[0]
         #     cv2.circle(sample['img'], pt, 3, (0, 255, 0))
@@ -135,13 +156,13 @@ class RandomAffineComposed:
             M[1, 2] += np.random.uniform(-max_ty, max_ty)
 
         sample['img'] = cv2.warpAffine(sample['img'], M, (w, h),
-                                        borderMode=cv2.BORDER_REPLICATE,
-                                        borderValue=(0, 0, 0))
+                                       borderMode=cv2.BORDER_REPLICATE)
 
-        lnds = sample['landmarks'].reshape(-1, 2)
-        ones = np.ones((len(lnds), 1))
-        lnds_h = np.hstack([lnds, ones])
-        sample['landmarks'] = (M @ lnds_h.T).T.reshape(sample['landmarks'].shape)
+        # Project landmarks
+        num_landmarks = sample['landmarks'].shape[0]
+        if num_landmarks > 0:
+            lnds = M @ cv2.convertPointsToHomogeneous(sample['landmarks']).reshape(num_landmarks, 3).T
+            sample['landmarks'] = lnds.T
 
         return sample
 
