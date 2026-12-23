@@ -32,9 +32,9 @@ def parse_options():
 
 def plot_hand_landmarks(img, 
                      landmarks, 
-                     points_color = (0, 255, 0), 
-                     lines_color_right_hand= (255, 0, 0), 
-                     lines_color_left_hand=(0, 0, 255)):
+                     points_color = (255, 0, 0), 
+                     lines_color_right_hand= (0, 0, 255), 
+                     lines_color_left_hand=(0, 255, 0)):
     conexiones_der = [
         (0, 1), (0, 5), (0, 9), (0, 13), (0, 17),
         (1,2), (2,3), (3,4),
