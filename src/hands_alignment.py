@@ -146,6 +146,7 @@ class HandsAlignment(Alignment):
 
         # Prepare dataloaders
         database_dir = self.experiment_config['data'].get('database_dir')
+        preload_images = self.experiment_config['data'].get('preload_images', 0)
         if isinstance(anns_train, (str, Path)) and isinstance(anns_valid, (str, Path)):
             if Path(anns_train).resolve() != Path(anns_valid).resolve():
                 raise ValueError('Training and validation currently must use the same annotation file')
@@ -160,7 +161,8 @@ class HandsAlignment(Alignment):
                 shuffle=True)
             dataset_train = ReInterHandDataset(
                 anns_train, self.indices, self.regressor, self.width, self.height,
-                Mode.TRAIN, row_indices=train_indices, database_dir=database_dir)
+                Mode.TRAIN, row_indices=train_indices, database_dir=database_dir,
+                preload_images=preload_images)
             dataset_valid = ReInterHandDataset(
                 anns_valid, self.indices, self.regressor, self.width, self.height,
                 Mode.VALID, row_indices=valid_indices, database_dir=database_dir)
@@ -172,6 +174,16 @@ class HandsAlignment(Alignment):
         persistent_workers = data_config.get('persistent_workers', False)
         if persistent_workers and num_workers == 0:
             raise ValueError('persistent_workers requires num_workers to be greater than 0')
+        prefetch_factor = data_config['prefetch_factor']
+        if num_workers > 0 and prefetch_factor < 1:
+            raise ValueError('prefetch_factor must be greater than 0')
+        dataloader_worker_options = (
+            {
+                'persistent_workers': persistent_workers,
+                'prefetch_factor': prefetch_factor,
+            }
+            if num_workers > 0 else {}
+        )
 
         drop_last = data_config['drop_last']
         if drop_last == 'single_sample':
@@ -181,15 +193,15 @@ class HandsAlignment(Alignment):
             dataset_train, batch_size=self.batch_size,
             shuffle=data_config['train_shuffle'],
             num_workers=num_workers,
-            persistent_workers=persistent_workers,
-            pin_memory=data_config['pin_memory'], drop_last=drop_last)
+            pin_memory=data_config['pin_memory'], drop_last=drop_last,
+            **dataloader_worker_options)
 
         dl_valid = DataLoader(
             dataset_valid, batch_size=self.batch_size,
             shuffle=data_config['valid_shuffle'],
             num_workers=num_workers,
-            persistent_workers=persistent_workers,
-            pin_memory=data_config['pin_memory'], drop_last=data_config['valid_drop_last'])
+            pin_memory=data_config['pin_memory'], drop_last=data_config['valid_drop_last'],
+            **dataloader_worker_options)
 
         # Train the model
         print('Train model')
@@ -355,11 +367,21 @@ class HandsAlignment(Alignment):
         persistent_workers = data_config.get('persistent_workers', False)
         if persistent_workers and num_workers == 0:
             raise ValueError('persistent_workers requires num_workers to be greater than 0')
+        prefetch_factor = data_config['prefetch_factor']
+        if num_workers > 0 and prefetch_factor < 1:
+            raise ValueError('prefetch_factor must be greater than 0')
+        dataloader_worker_options = (
+            {
+                'persistent_workers': persistent_workers,
+                'prefetch_factor': prefetch_factor,
+            }
+            if num_workers > 0 else {}
+        )
         dl_test = DataLoader(
             dataset_test, batch_size=1, shuffle=False,
             num_workers=num_workers,
-            persistent_workers=persistent_workers,
-            pin_memory=data_config['pin_memory'], drop_last=False)
+            pin_memory=data_config['pin_memory'], drop_last=False,
+            **dataloader_worker_options)
         with torch.no_grad():
             for batch in dl_test:
                 # Generate prediction

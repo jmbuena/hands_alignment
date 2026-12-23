@@ -9,6 +9,8 @@
     "height": 128,
     "num_workers": 8,
     "persistent_workers": true,
+    "prefetch_factor": 4,
+    "preload_images": 0,
     "pin_memory": true,
     "train_shuffle": true,
     "valid_shuffle": false,
