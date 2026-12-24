@@ -17,12 +17,17 @@ import numpy as np
 from torch.utils.data import DataLoader
 from pcr_framework.src.alignment import Alignment
 from src.pcrlogger import PCRLogger
+import cv2
+from pcr_framework.src.datasets import Database
+from pcr_framework.src.annotations import GenericLandmark
+from pcr_framework.regression.alignment.landmarks import lps
 from src.reinterhand_dataset import Mode, Regressor, Backbone, ReInterHandDataset
 
 import pytorch_lightning as pl
 from pytorch_lightning import loggers as pl_loggers
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
 from pytorch_lightning.loggers import WandbLogger
+
 
 os.environ['PYTHONHASHSEED'] = '0'
 np.random.seed(42)
@@ -150,22 +155,37 @@ class HandsAlignment(Alignment):
         if isinstance(anns_train, (str, Path)) and isinstance(anns_valid, (str, Path)):
             if Path(anns_train).resolve() != Path(anns_valid).resolve():
                 raise ValueError('Training and validation currently must use the same annotation file')
-            from sklearn.model_selection import train_test_split
             full_dataset = ReInterHandDataset(
                 anns_train, self.indices, self.regressor, self.width, self.height,
                 Mode.TRAIN, database_dir=database_dir)
-            train_indices, valid_indices = train_test_split(
-                list(range(len(full_dataset))),
-                test_size=self.experiment_config['data'].get('validation_fraction', 0.1),
-                random_state=self.experiment_config['data'].get('split_random_seed', 1),
-                shuffle=True)
-            dataset_train = ReInterHandDataset(
-                anns_train, self.indices, self.regressor, self.width, self.height,
-                Mode.TRAIN, row_indices=train_indices, database_dir=database_dir,
-                preload_images=preload_images)
-            dataset_valid = ReInterHandDataset(
-                anns_valid, self.indices, self.regressor, self.width, self.height,
-                Mode.VALID, row_indices=valid_indices, database_dir=database_dir)
+            data_config = self.experiment_config['data']
+            dataset_fraction = data_config.get(
+                'dataset_fraction', data_config.get('train_fraction'))
+            random_seed = data_config.get('split_random_seed', 1)
+            if dataset_fraction is not None:
+                dataset_train = ReInterHandDataset(
+                    anns_train, self.indices, self.regressor, self.width, self.height,
+                    Mode.TRAIN, database_dir=database_dir,
+                    preload_images=preload_images,
+                    dataset_fraction=dataset_fraction, random_seed=random_seed)
+                dataset_valid = ReInterHandDataset(
+                    anns_valid, self.indices, self.regressor, self.width, self.height,
+                    Mode.VALID, database_dir=database_dir,
+                    dataset_fraction=dataset_fraction, random_seed=random_seed)
+            else:
+                from sklearn.model_selection import train_test_split
+                train_indices, valid_indices = train_test_split(
+                    list(range(len(full_dataset))),
+                    test_size=data_config.get('validation_fraction', 0.1),
+                    random_state=random_seed,
+                    shuffle=True)
+                dataset_train = ReInterHandDataset(
+                    anns_train, self.indices, self.regressor, self.width, self.height,
+                    Mode.TRAIN, row_indices=train_indices, database_dir=database_dir,
+                    preload_images=preload_images)
+                dataset_valid = ReInterHandDataset(
+                    anns_valid, self.indices, self.regressor, self.width, self.height,
+                    Mode.VALID, row_indices=valid_indices, database_dir=database_dir)
         else:
             dataset_train = ReInterHandDataset(anns_train, self.indices, self.regressor, self.width, self.height, Mode.TRAIN, database_dir=database_dir)
             dataset_valid = ReInterHandDataset(anns_valid, self.indices, self.regressor, self.width, self.height, Mode.VALID, database_dir=database_dir)
@@ -352,10 +372,6 @@ class HandsAlignment(Alignment):
             self.model.eval()
 
     def process(self, ann, pred):
-        import cv2
-        from pcr_framework.src.datasets import Database
-        from pcr_framework.src.annotations import GenericLandmark
-        from pcr_framework.regression.alignment.landmarks import lps
 
         datasets = [subclass().get_names() for subclass in Database.__subclasses__()]
         idx = [datasets.index(subset) for subset in datasets if self.database in subset]

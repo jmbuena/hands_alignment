@@ -72,7 +72,8 @@ class ReInterHandDataset(Dataset):
     Create a dataset class for our face landmarks data sets.
     """
     def __init__(self, anns, indices, regressor, width, height, mode: Mode,
-                 row_indices=None, database_dir=None, preload_images=0):
+                 row_indices=None, database_dir=None, preload_images=0,
+                 dataset_fraction=None, train_fraction=None, random_seed=1):
         self.regressor = regressor
         self.indices = indices
         self.width = width
@@ -89,9 +90,35 @@ class ReInterHandDataset(Dataset):
             self.annotation_file = Path(anns)
             self.row_offsets = self._read_row_offsets()
             all_indices = list(range(len(self.row_offsets)))
-            self.row_indices = (
-                all_indices if row_indices is None else list(row_indices)
-            )
+            fraction = dataset_fraction if dataset_fraction is not None else train_fraction
+            if fraction is not None:
+                if row_indices is not None:
+                    raise ValueError(
+                        'row_indices cannot be combined with dataset_fraction'
+                    )
+                try:
+                    fraction = float(fraction)
+                except (TypeError, ValueError) as error:
+                    raise ValueError('dataset_fraction must be numeric') from error
+                if not 0.0 < fraction <= 1.0:
+                    raise ValueError('dataset_fraction must be greater than 0 and at most 1')
+
+                shuffled_indices = all_indices.copy()
+                random.Random(random_seed).shuffle(shuffled_indices)
+                training_count = int(len(shuffled_indices) * fraction)
+                if fraction < 1.0:
+                    training_count = max(1, training_count)
+                    training_count = min(training_count, len(shuffled_indices) - 1)
+                if mode is Mode.TRAIN:
+                    self.row_indices = shuffled_indices[:training_count]
+                elif mode is Mode.VALID:
+                    self.row_indices = shuffled_indices[training_count:]
+                else:
+                    self.row_indices = all_indices
+            else:
+                self.row_indices = (
+                    all_indices if row_indices is None else list(row_indices)
+                )
             if self.preload_images_limit > 0:
                 self._preload_images(self.preload_images_limit)
             return
@@ -134,6 +161,8 @@ class ReInterHandDataset(Dataset):
     def _preload_images(self, requested_count):
         database_dir = self.database_dir or Path('/home10TB2/ReInterhand')
         corrupt_count = 0
+        preload_width = int(self.width * 1.3)
+        preload_height = int(self.height * 1.3)
 
         with self.annotation_file.open('rb') as annotation_file:
             for dataset_index in self.row_indices:
@@ -155,9 +184,44 @@ class ReInterHandDataset(Dataset):
                 if image is None or image.size == 0:
                     corrupt_count += 1
                     continue
-                self.preloaded_images[image_key] = image
 
-        decoded_bytes = sum(image.nbytes for image in self.preloaded_images.values())
+                try:
+                    coordinates = np.asarray(fields[1:], dtype=np.float32).reshape(-1, 2)
+                    if coordinates.shape != (len(self.indices), 2):
+                        continue
+                    landmarks_bbox = self._landmarks_bbox(
+                        coordinates,
+                        np.ones(len(coordinates), dtype=np.float32),
+                        (0, 0, image.shape[1], image.shape[0]),
+                    )
+                    rgb_image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+                    preload_sample = {
+                        'img': rgb_image,
+                        'landmarks': coordinates.copy(),
+                    }
+                    preload_sample = CropBbox(
+                        preload_width,
+                        preload_height,
+                        0.3,
+                        bbox=landmarks_bbox,
+                    )(preload_sample)
+                    self.preloaded_images[image_key] = {
+                        'image': preload_sample['img'],
+                        'landmarks': preload_sample['landmarks'],
+                        'bbox': np.array(
+                            [0, 0, preload_width, preload_height],
+                            dtype=np.float32,
+                        ),
+                    }
+                except (ValueError, cv2.error):
+                    corrupt_count += 1
+                    continue
+
+        decoded_bytes = sum(
+            entry.nbytes if isinstance(entry, np.ndarray)
+            else entry['image'].nbytes
+            for entry in self.preloaded_images.values()
+        )
         print(
             'ReInterHand preload: {} images, {:.2f} GiB; '
             '{} inspected rows skipped as unreadable'.format(
@@ -174,7 +238,11 @@ class ReInterHandDataset(Dataset):
         # A cache entry should never normally contain None/empty data, but
         # removing it keeps the cache safe if a file or shared dataset object
         # becomes invalid at runtime.
-        if image is not None and image.size == 0:
+        if isinstance(image, np.ndarray) and image.size == 0:
+            del self.preloaded_images[image_key]
+            image = None
+        if isinstance(image, dict) and (
+                'image' not in image or getattr(image['image'], 'size', 0) == 0):
             del self.preloaded_images[image_key]
             image = None
 
@@ -317,7 +385,17 @@ class ReInterHandDataset(Dataset):
                             landmarks[i] = landmark_map[landmark_index]
                             mask[i] = 1.0
 
-                    image = self._get_image(filepath)
+                    cached_image = self._get_image(filepath)
+                    if isinstance(cached_image, dict):
+                        image = cached_image['image']
+                        landmarks = cached_image['landmarks'].copy()
+                        mask = np.ones(len(landmarks), dtype=np.float32)
+                        bbox = cached_image['bbox'].copy()
+                        image_is_preloaded = True
+                    else:
+                        image = cached_image
+                        bbox = self._landmarks_bbox(landmarks, mask, bbox)
+                        image_is_preloaded = False
                     if image is None or image.size == 0:
                         raise OSError(
                             'Could not decode image for annotation row {}: {}'.format(
@@ -344,14 +422,24 @@ class ReInterHandDataset(Dataset):
             bbox = self.bboxes[idx]
             landmarks = self.landmarks[idx]
             mask = self.masks[idx] if self.mode != Mode.TEST else np.zeros(len(self.indices), dtype=np.float32)
-            image = self._get_image(filepath)
+            cached_image = self._get_image(filepath)
+            if isinstance(cached_image, dict):
+                image = cached_image['image']
+                landmarks = cached_image['landmarks'].copy()
+                mask = np.ones(len(landmarks), dtype=np.float32)
+                bbox = cached_image['bbox'].copy()
+                image_is_preloaded = True
+            else:
+                image = cached_image
+                bbox = self._landmarks_bbox(landmarks, mask, bbox)
+                image_is_preloaded = False
             if image is None or image.size == 0:
                 raise OSError('Could not decode image: {}'.format(filepath))
 
         # Load image
         # This is memory efficient because all the images are not stored in the memory at once but read as required
-        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        bbox = self._landmarks_bbox(landmarks, mask, bbox)
+        if not image_is_preloaded:
+            image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         sample = {'filepath': filepath,
                   'img': image,
                   'idx_img': 0,
@@ -362,22 +450,59 @@ class ReInterHandDataset(Dataset):
 
         # Composes several transforms together
         if self.mode is Mode.TRAIN:
-            ops = [CropBbox(self.width, self.height, 0.3, bbox=bbox),
-                   Illumination((0.1, 0.2, 0.2)),
-                   RandomAffineComposed(max_scale=0.3, p_scale=0.5, max_angle=60, p_rot=0.5, p_trans=0.5),
-                   RandomGaussianBlur(max_sigma=2.0, p=0.3),
-                   ImgPermute()]
+            ops = []
+            if not image_is_preloaded:
+                ops.append(CropBbox(
+                    int(self.width * 1.3),
+                    int(self.height * 1.3),
+                    0.3,
+                    bbox=bbox,
+                ))
+            ops.extend([
+                Illumination((0.1, 0.2, 0.2)),
+                RandomAffineComposed(max_scale=0.3, p_scale=0.5, max_angle=60, p_rot=0.5, p_trans=0.5),
+                RandomGaussianBlur(max_sigma=2.0, p=0.3),
+                CropBbox(
+                    self.width,
+                    self.height,
+                    0.0,
+                    bbox=(0, 0, int(self.width * 1.3), int(self.height * 1.3)),
+                ),
+                ImgPermute(),
+            ])
 
             if self.regressor is Regressor.UNET:
                 ops.append(Heatmaps(3.0))
 
         elif self.mode == Mode.VALID:
-            ops = [CropBbox(self.width, self.height, 0.3, bbox=bbox), ImgPermute()]
+            if image_is_preloaded:
+                ops = [
+                    CropBbox(
+                        self.width,
+                        self.height,
+                        0.0,
+                        bbox=(0, 0, int(self.width * 1.3), int(self.height * 1.3)),
+                    ),
+                    ImgPermute(),
+                ]
+            else:
+                ops = [CropBbox(self.width, self.height, 0.0, bbox=bbox), ImgPermute()]
             if self.regressor is Regressor.UNET:
                 ops.append(Heatmaps(3.0))
 
         else:
-            ops = [CropBbox(self.width, self.height, 0.3, bbox=bbox), ImgPermute()]
+            if image_is_preloaded:
+                ops = [
+                    CropBbox(
+                        self.width,
+                        self.height,
+                        0.0,
+                        bbox=(0, 0, int(self.width * 1.3), int(self.height * 1.3)),
+                    ),
+                    ImgPermute(),
+                ]
+            else:
+                ops = [CropBbox(self.width, self.height, 0.0, bbox=bbox), ImgPermute()]
 
         sample = transforms.Compose(ops)(sample)
 

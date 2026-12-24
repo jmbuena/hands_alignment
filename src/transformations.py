@@ -110,7 +110,7 @@ class Heatmaps:
         _, height, width = sample['img'].shape
         sample['heatmaps'] = np.zeros(shape=(len(sample['landmarks']), height, width), dtype=np.float32)
         for idx, lnd in enumerate(sample['landmarks']):
-            (x, y) = np.array(lnd, dtype=int)[0]
+            (x, y) = np.array(lnd, dtype=int).reshape(2,)
             x = np.clip(x, 0, width-1)
             y = np.clip(y, 0, height-1)
             heatmap = np.zeros(shape=(height, width), dtype=np.float32)

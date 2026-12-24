@@ -68,6 +68,11 @@ checkpoints, and other configured training outputs. See
 `experiments/example/config.json` for the available settings.
 The `optimizer` section selects the optimizer with `name` (`adamw`, `adam`,
 or `sgd`) and configures learning rate, weight decay, and SGD momentum.
+For ReInterHand, `data.dataset_fraction` randomly selects that fraction of
+the training annotation rows; the remaining rows are used for validation.
+`data.split_random_seed` controls the selection. If `dataset_fraction` is
+omitted, `data.validation_fraction` retains the existing random train/validation
+split behavior.
 ```
 > python test/hands_alignment_test.py --input-data test/example.tif --database wflw --gpu 0 --regressor encoder --backbone resnet50 --save-image
 ```
