@@ -11,6 +11,11 @@ import pytorch_lightning as pl
 from torch.optim import SGD, Adam, AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from src.reinterhand_dataset import Backbone
+from src.utils import (
+    draw_landmarks_on_tensor,
+    heatmaps_to_landmarks,
+    log_validation_landmarks,
+)
 
 
 class AdaptiveWingLoss(nn.Module):
@@ -68,6 +73,7 @@ class LitUNet(pl.LightningModule):
         self.weight_decay = weight_decay
         self.optimizer_name = optimizer.lower()
         self.optimizer_momentum = momentum
+        self.validation_images = []
         # Using a pretrained UNet architecture
         self.model = smp.Unet(encoder_name='mit_b2' if backbone in [Backbone.VIT] else backbone.value, encoder_weights='imagenet' if transfer else None, encoder_depth=5, decoder_channels=list([256, 128, 96, 80, 64]), in_channels=3)
         # Replace final layer
@@ -124,14 +130,42 @@ class LitUNet(pl.LightningModule):
         return loss
 
     def validation_step(self, batch, batch_idx):
-        loss = self._step(batch)
+        inputs = batch['img'].float()
+        targets = batch['heatmaps'].float()
+        mask = batch['mask'].float()
+        heatmaps = self.model(inputs)
+        loss = AdaptiveWingLoss()(heatmaps, targets, mask)
+
+        remaining = 5 - len(self.validation_images)
+        if remaining > 0:
+            for image, predicted_heatmaps in zip(
+                    inputs[:remaining].detach().cpu(),
+                    heatmaps[:remaining].detach().cpu()):
+                landmarks = heatmaps_to_landmarks(
+                    predicted_heatmaps,
+                    image.shape[2],
+                    image.shape[1],
+                )
+                self.validation_images.append(
+                    draw_landmarks_on_tensor(image, landmarks)
+                )
         # Perform logging
         self.log('val_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
+
+    def on_validation_start(self):
+        self.validation_images = []
 
     def on_validation_epoch_end(self):
         lr = self.trainer.lr_scheduler_configs[0].scheduler.get_last_lr()[0]
         # Perform logging
         self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        log_validation_landmarks(
+            self.loggers,
+            self.validation_images,
+            self.current_epoch,
+            self.global_step,
+        )
+        self.validation_images = []
 
     def test_step(self, batch, batch_idx):
         loss = self._step(batch)

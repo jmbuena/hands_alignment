@@ -2,6 +2,14 @@ import os
 import cv2
 import random
 import argparse
+import sys
+from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[2]
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
+
+from src.utils import draw_landmarks
 
 def parse_options():
     parser = argparse.ArgumentParser()
@@ -30,41 +38,6 @@ def parse_options():
     n = args.n
     return db, anns_file, results_file, images_dir, output_dir, mode, n
 
-def plot_hand_landmarks(img, 
-                     landmarks, 
-                     points_color = (255, 0, 0), 
-                     lines_color_right_hand= (0, 0, 255), 
-                     lines_color_left_hand=(0, 255, 0)):
-    conexiones_der = [
-        (0, 1), (0, 5), (0, 9), (0, 13), (0, 17),
-        (1,2), (2,3), (3,4),
-        (5,6), (6,7), (7,8),
-        (9,10), (10,11), (11,12),
-        (13,14), (14,15), (15,16),
-        (17,18), (18,19), (19,20)
-    ]
-
-    for (i, j) in conexiones_der:
-        cv2.line(img,
-                (int(landmarks[i][0]), int(landmarks[i][1])),
-                (int(landmarks[j][0]), int(landmarks[j][1])),
-                color=lines_color_right_hand, 
-                thickness=2)
-
-    conexiones_izq = [(i+21, j+21) for (i, j) in conexiones_der]
-
-    for (i, j) in conexiones_izq:
-        cv2.line(img,
-                (int(landmarks[i][0]), int(landmarks[i][1])),
-                (int(landmarks[j][0]), int(landmarks[j][1])),
-                color=lines_color_left_hand,
-                thickness=2)
-
-    for (x, y) in landmarks:
-        cv2.circle(img, (int(x), int(y)), 
-                   radius=3, color=points_color, thickness=-1)
-
-
 def visualize_train(anns_file, images_dir, output_dir, n):
     os.makedirs(output_dir, exist_ok=True)
 
@@ -84,7 +57,13 @@ def visualize_train(anns_file, images_dir, output_dir, n):
                 y = float(parts[i+1])
                 landmarks.append((x, y))   
             
-            plot_hand_landmarks(imagen, landmarks)
+            draw_landmarks(
+                imagen,
+                landmarks,
+                right_hand_color=(0, 0, 255),
+                left_hand_color=(0, 255, 0),
+                points_color=(255, 0, 0),
+            )
             output_path = os.path.join(output_dir, ruta.replace('/', '_'))
             cv2.imwrite(output_path, imagen)
 
@@ -116,8 +95,20 @@ def visualize_test(results_file, output_dir, n, db):
             pred_lanmarks = [(float(parts[224 + i*5]), 
                               float(parts[225 + i*5])) for i in range(42)]
 
-            plot_hand_landmarks(img, real_landmarks)
-            plot_hand_landmarks(img, pred_lanmarks, lines_color_right_hand=(255, 0, 255), lines_color_left_hand=(255, 0, 255), points_color=(255, 0, 255))
+            draw_landmarks(
+                img,
+                real_landmarks,
+                right_hand_color=(0, 0, 255),
+                left_hand_color=(0, 255, 0),
+                points_color=(255, 0, 0),
+            )
+            draw_landmarks(
+                img,
+                pred_lanmarks,
+                right_hand_color=(255, 0, 255),
+                left_hand_color=(255, 0, 255),
+                points_color=(255, 0, 255),
+            )
 
             output_path = os.path.join(output_dir, relative_path.replace('/', '_'))
             cv2.imwrite(output_path, img)

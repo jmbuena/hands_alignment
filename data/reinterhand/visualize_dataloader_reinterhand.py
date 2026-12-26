@@ -9,16 +9,6 @@ import cv2
 import numpy as np
 
 
-HAND_CONNECTIONS = [
-    (0, 1), (0, 5), (0, 9), (0, 13), (0, 17),
-    (1, 2), (2, 3), (3, 4),
-    (5, 6), (6, 7), (7, 8),
-    (9, 10), (10, 11), (11, 12),
-    (13, 14), (14, 15), (15, 16),
-    (17, 18), (18, 19), (19, 20),
-]
-
-
 def parse_options():
     parser = argparse.ArgumentParser(
         description=(
@@ -146,27 +136,6 @@ def reinterhand_annotation(image_path, projected):
     return sequence
 
 
-def draw_landmarks(image, landmarks):
-    for hand_offset, color in ((0, (0, 255, 0)), (21, (255, 0, 0))):
-        for start, end in HAND_CONNECTIONS:
-            p1 = landmarks[start + hand_offset]
-            p2 = landmarks[end + hand_offset]
-            if np.isfinite(p1).all() and np.isfinite(p2).all():
-                cv2.line(
-                    image,
-                    (int(p1[0]), int(p1[1])),
-                    (int(p2[0]), int(p2[1])),
-                    color=color,
-                    thickness=2,
-                )
-    for point in landmarks:
-        if np.isfinite(point).all():
-            cv2.circle(
-                image, (int(point[0]), int(point[1])),
-                3, (0, 0, 255), -1
-            )
-
-
 def save_name(relative_path, index):
     return "{:06d}_{}".format(index, relative_path.replace("/", "_"))
 
@@ -200,6 +169,7 @@ def main():
         sys.path.insert(0, str(project_root))
 
     from src.reinterhand_dataset import Mode, ReInterHandDataset, Regressor
+    from src.utils import draw_landmarks
 
     annotations = []
     relative_paths = []
