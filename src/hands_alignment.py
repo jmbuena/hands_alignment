@@ -152,44 +152,71 @@ class HandsAlignment(Alignment):
         # Prepare dataloaders
         database_dir = self.experiment_config['data'].get('database_dir')
         preload_images = self.experiment_config['data'].get('preload_images', 0)
+        data_config = self.experiment_config['data']
+        random_seed = data_config.get('split_random_seed', 1)
+
+        def make_dataset(annotations, mode, **dataset_kwargs):
+            return ReInterHandDataset(
+                annotations, self.indices, self.regressor, self.width, self.height,
+                mode, database_dir=database_dir, **dataset_kwargs)
+
         if isinstance(anns_train, (str, Path)) and isinstance(anns_valid, (str, Path)):
+            # File-based train and validation inputs are split from the same
+            # annotation file.
             if Path(anns_train).resolve() != Path(anns_valid).resolve():
                 raise ValueError('Training and validation currently must use the same annotation file')
-            full_dataset = ReInterHandDataset(
-                anns_train, self.indices, self.regressor, self.width, self.height,
-                Mode.TRAIN, database_dir=database_dir)
-            data_config = self.experiment_config['data']
             dataset_fraction = data_config.get(
                 'dataset_fraction', data_config.get('train_fraction'))
-            random_seed = data_config.get('split_random_seed', 1)
             if dataset_fraction is not None:
-                dataset_train = ReInterHandDataset(
-                    anns_train, self.indices, self.regressor, self.width, self.height,
-                    Mode.TRAIN, database_dir=database_dir,
-                    preload_images=preload_images,
-                    dataset_fraction=dataset_fraction, random_seed=random_seed)
-                dataset_valid = ReInterHandDataset(
-                    anns_valid, self.indices, self.regressor, self.width, self.height,
-                    Mode.VALID, database_dir=database_dir,
-                    dataset_fraction=dataset_fraction, random_seed=random_seed)
+                # Let each dataset deterministically partition the shared
+                # shuffled row indices; only the training dataset preloads
+                # images.
+                train_args = {
+                    'preload_images': preload_images,
+                    'dataset_fraction': dataset_fraction,
+                    'random_seed': random_seed,
+                }
+                valid_args = {
+                    'dataset_fraction': dataset_fraction,
+                    'random_seed': random_seed,
+                }
             else:
+                # No fraction was configured: create a temporary dataset only
+                # to obtain the number of annotation rows, then generate
+                # explicit disjoint train and validation row indices.
                 from sklearn.model_selection import train_test_split
+                full_dataset = make_dataset(anns_train, Mode.TRAIN)
                 train_indices, valid_indices = train_test_split(
                     list(range(len(full_dataset))),
                     test_size=data_config.get('validation_fraction', 0.1),
                     random_state=random_seed,
                     shuffle=True)
-                dataset_train = ReInterHandDataset(
-                    anns_train, self.indices, self.regressor, self.width, self.height,
-                    Mode.TRAIN, row_indices=train_indices, database_dir=database_dir,
-                    preload_images=preload_images)
-                dataset_valid = ReInterHandDataset(
-                    anns_valid, self.indices, self.regressor, self.width, self.height,
-                    Mode.VALID, row_indices=valid_indices, database_dir=database_dir)
+                # Pass the explicit splits to each dataset so neither dataset
+                # depends on independently repeating the split calculation.
+                train_args = {
+                    'row_indices': train_indices,
+                    'preload_images': preload_images,
+                }
+                valid_args = {'row_indices': valid_indices}
+
+            dataset_specs = (
+                (anns_train, Mode.TRAIN, train_args),
+                (anns_valid, Mode.VALID, valid_args),
+            )
         else:
-            dataset_train = ReInterHandDataset(anns_train, self.indices, self.regressor, self.width, self.height, Mode.TRAIN, database_dir=database_dir)
-            dataset_valid = ReInterHandDataset(anns_valid, self.indices, self.regressor, self.width, self.height, Mode.VALID, database_dir=database_dir)
-        data_config = self.experiment_config['data']
+            dataset_specs = (
+                (anns_train, Mode.TRAIN, {}),
+                (anns_valid, Mode.VALID, {}),
+            )
+
+        datasets = {
+            name: make_dataset(annotations, mode, **dataset_args)
+            for name, (annotations, mode, dataset_args) in zip(
+                ('train', 'valid'), dataset_specs)
+        }
+        dataset_train = datasets['train']
+        dataset_valid = datasets['valid']
+
         num_workers = data_config['num_workers']
         persistent_workers = data_config.get('persistent_workers', False)
         if persistent_workers and num_workers == 0:
