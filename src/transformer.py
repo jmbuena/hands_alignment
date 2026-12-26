@@ -10,6 +10,7 @@ import pytorch_lightning as pl
 from src.reinterhand_dataset import Backbone
 from src.lit_unet import LitUNet
 from src.lit_encoder import WingLoss
+from src.utils import draw_landmarks_on_tensor, log_training_landmarks
 from torch.optim import SGD, Adam, AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
@@ -178,6 +179,33 @@ class LitUnetTransformer(pl.LightningModule):
 
     def training_step(self, batch, batch_idx):
         loss = self._step(batch)
+        if batch_idx == 0:
+            inputs = batch['img'].float()
+            targets = batch['landmarks'].float()
+            predictions = (self(inputs).detach() / 255.0)
+            annotated_images = []
+            estimated_images = []
+            for image, target, prediction in zip(
+                    inputs[:5].detach().cpu(),
+                    targets[:5].detach().cpu(),
+                    predictions[:5].detach().cpu()):
+                image_size = torch.tensor(
+                    [image.shape[2], image.shape[1]],
+                    dtype=target.dtype,
+                )
+                annotated_images.append(draw_landmarks_on_tensor(
+                    image, target * image_size
+                ))
+                estimated_images.append(draw_landmarks_on_tensor(
+                    image, prediction * image_size
+                ))
+            log_training_landmarks(
+                self.loggers,
+                annotated_images,
+                estimated_images,
+                self.current_epoch,
+                self.global_step,
+            )
         # Perform logging
         self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
         return loss

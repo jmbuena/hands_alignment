@@ -14,6 +14,7 @@ from src.reinterhand_dataset import Backbone
 from src.utils import (
     draw_landmarks_on_tensor,
     heatmaps_to_landmarks,
+    log_training_landmarks,
     log_validation_landmarks,
 )
 
@@ -125,6 +126,39 @@ class LitUNet(pl.LightningModule):
 
     def training_step(self, batch, batch_idx):
         loss = self._step(batch)
+        if batch_idx == 0:
+            inputs = batch['img'].float()
+            targets = batch['heatmaps'].float()
+            predictions = self.model(inputs).detach()
+            annotated_images = []
+            estimated_images = []
+            for image, target_heatmaps, predicted_heatmaps in zip(
+                    inputs[:5].detach().cpu(),
+                    targets[:5].detach().cpu(),
+                    predictions[:5].detach().cpu()):
+                annotated_images.append(draw_landmarks_on_tensor(
+                    image,
+                    heatmaps_to_landmarks(
+                        target_heatmaps,
+                        image.shape[2],
+                        image.shape[1],
+                    ),
+                ))
+                estimated_images.append(draw_landmarks_on_tensor(
+                    image,
+                    heatmaps_to_landmarks(
+                        predicted_heatmaps,
+                        image.shape[2],
+                        image.shape[1],
+                    ),
+                ))
+            log_training_landmarks(
+                self.loggers,
+                annotated_images,
+                estimated_images,
+                self.current_epoch,
+                self.global_step,
+            )
         # Perform logging
         self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
         return loss
