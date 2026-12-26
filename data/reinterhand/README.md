@@ -56,6 +56,60 @@ and images under `Mugsy_cameras/<mode>/images/<camera>/`. Keypoints are read
 from `keypoints_orig/keypoints_orig/`; if those files are unavailable,
 `orig_fits/right/Keypoints` and `orig_fits/left/Keypoints` are also supported.
 Temporary `.tmp` output files are replaced atomically after generation.
+Before generation, the script counts candidate images and prints train/test
+totals. During each split, it displays a terminal progress bar with elapsed
+time and an estimated remaining time (ETA). Cropped-image generation is slower
+than annotation-only generation, so its ETA is calculated from the current run
+and may change as I/O and image encoding speed become known.
+
+### Crop and resize images during annotation generation
+
+Use `--cropped-images-dir` to optionally crop and resize source images while
+generating the annotation files. The crop is based on the landmark bounding
+box and uses `CropBbox` from `src/transformations.py`. A squared, optionally
+scaled bounding box is transformed to the requested output size, and the
+landmark coordinates are transformed together with the image.
+
+```bash
+python3 data/reinterhand/create_reinterhand_annotations_files.py \
+  --database-dir /path/to/ReInterhand \
+  --output-dir /path/to/annotations \
+  --cropped-images-dir /path/to/ReInterhand_cropped \
+  --crop-width 256 \
+  --crop-height 256 \
+  --crop-bbox-scale 0.0
+```
+
+Cropping options:
+
+- `--cropped-images-dir, --crop-output-dir DIRECTORY`: destination root for
+  cropped/resized images. When omitted, images are not exported.
+- `--crop-width PIXELS`: output image width (default: 256).
+- `--crop-height PIXELS`: output image height (default: 256).
+- `--crop-bbox-scale SCALE`: padding added around the landmark box, expressed
+  as a fraction of the squared box size (default: 0.0).
+- `--crop-workers NUMBER`: number of parallel threads used for image reads,
+  cropping/resizing, and image writes (default: the detected CPU count).
+
+Both crop dimensions must be positive, the bbox scale cannot be negative, and
+the worker count must be positive. Cropping is parallelized across bounded
+batches, so higher worker counts can reduce elapsed time on systems with
+sufficient CPU and storage bandwidth. As with other I/O-heavy operations,
+speedup is not guaranteed to equal the number of threads because disk reads,
+image encoding, codec/driver limits, and shared storage may dominate.
+
+Images are written below the cropped-images root with the same relative paths
+as in the original ReInterHand database. For example:
+
+```text
+/path/to/ReInterhand_cropped/<capture>/Mugsy_cameras/<mode>/images/<camera>/<frame>.jpg
+```
+
+The generated train/test annotation files use these original relative image
+paths and contain the transformed pixel coordinates for the cropped images.
+When using the exported images, point the dataset `database_dir` (or
+`--images-dir` for visualization tools) at the cropped-images root. The
+annotation output directory can be separate.
 
 ## 2. Visualize an annotation or results file
 

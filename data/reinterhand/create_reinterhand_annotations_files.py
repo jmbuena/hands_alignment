@@ -1,15 +1,27 @@
 #!/usr/bin/env python3
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
+from itertools import islice
 import json
+import os
+import sys
+import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 
 ENVMAP_MODES = ("envmap_per_frame", "envmap_per_segment")
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")
+
+sys.path.insert(
+    0,
+    str(Path(__file__).resolve().parents[2]),
+)
+from src.transformations import CropBbox
 
 
 def parse_options():
@@ -59,6 +71,27 @@ def parse_options():
         "--check-counts",
         action="store_true",
         help="Fail unless train/test counts match 365940/126640.",
+    )
+    parser.add_argument(
+        "--cropped-images-dir",
+        "--crop-output-dir",
+        dest="cropped_images_dir",
+        type=Path,
+        help="Optionally write cropped/resized images below this directory.",
+    )
+    parser.add_argument("--crop-width", type=int, default=256)
+    parser.add_argument("--crop-height", type=int, default=256)
+    parser.add_argument(
+        "--crop-bbox-scale",
+        type=float,
+        default=0.0,
+        help="Padding added around the landmark bounding box.",
+    )
+    parser.add_argument(
+        "--crop-workers",
+        type=int,
+        default=max(1, os.cpu_count() or 1),
+        help="Number of parallel image cropping threads (default: CPU count).",
     )
     return parser.parse_args()
 
@@ -234,55 +267,217 @@ def relative_image_path(database_dir, image_path):
     return image_path.relative_to(database_dir).as_posix()
 
 
+def format_duration(seconds):
+    seconds = max(0, int(round(seconds)))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return "{:d}h {:02d}m {:02d}s".format(hours, minutes, seconds)
+    if minutes:
+        return "{:d}m {:02d}s".format(minutes, seconds)
+    return "{:d}s".format(seconds)
+
+
+def count_image_records(capture_dirs, envmap_mode):
+    return sum(1 for _ in image_records(capture_dirs, envmap_mode))
+
+
+def print_generation_progress(label, completed, total, start_time):
+    elapsed = time.monotonic() - start_time
+    fraction = min(completed / total, 1.0) if total else 1.0
+    fraction = max(fraction, 0.0)
+    remaining = ((elapsed / fraction) - elapsed) if fraction > 0 else 0
+    bar_width = 30
+    filled = int(bar_width * fraction)
+    bar = "#" * filled + "-" * (bar_width - filled)
+    print(
+        "\r{} [{}] {:>3.0f}% ({}/{}) elapsed {} ETA {}".format(
+            label,
+            bar,
+            fraction * 100,
+            completed,
+            total,
+            format_duration(elapsed),
+            format_duration(remaining),
+        ),
+        end="",
+        flush=True,
+    )
+
+
+def landmark_bbox(projected, image):
+    finite = np.isfinite(projected).all(axis=1)
+    if not np.any(finite):
+        height, width = image.shape[:2]
+        return np.asarray((0.0, 0.0, width - 1.0, height - 1.0), dtype=np.float32)
+
+    visible = projected[finite]
+    bbox = np.asarray(
+        (
+            visible[:, 0].min(),
+            visible[:, 1].min(),
+            visible[:, 0].max(),
+            visible[:, 1].max(),
+        ),
+        dtype=np.float32,
+    )
+    if bbox[2] <= bbox[0]:
+        bbox[0] -= 1.0
+        bbox[2] += 1.0
+    if bbox[3] <= bbox[1]:
+        bbox[1] -= 1.0
+        bbox[3] += 1.0
+    return bbox
+
+
+def crop_image_and_annotations(database_dir, image_path, projected,
+                               cropped_images_dir, crop_width, crop_height,
+                               bbox_scale):
+    image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+    if image is None:
+        return None
+
+    bbox = landmark_bbox(projected, image)
+    finite = np.isfinite(projected).all(axis=1)
+    landmarks = np.asarray(projected[finite], dtype=np.float32)
+    sample = CropBbox(
+        crop_width,
+        crop_height,
+        bbox_scale,
+        bbox=bbox,
+    )({
+        "img": image,
+        "landmarks": landmarks,
+    })
+
+    cropped_projected = np.full(projected.shape, np.nan, dtype=np.float32)
+    cropped_projected[finite] = sample["landmarks"]
+
+    relative_path = image_path.relative_to(database_dir)
+    destination = cropped_images_dir / relative_path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(destination), sample["img"]):
+        raise OSError("Could not write cropped image {}".format(destination))
+    return cropped_projected
+
+
 def create_annotation_file(database_dir, capture_dirs, envmap_mode,
-                           output_path):
+                           output_path, cropped_images_dir=None,
+                           crop_width=None, crop_height=None, bbox_scale=0.0,
+                           total_records=None, progress_label="", crop_workers=1):
+    if crop_workers <= 0:
+        raise ValueError("Crop workers must be positive.")
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = output_path.with_suffix(output_path.suffix + ".tmp")
     camera_params_cache = {}
     image_count = 0
     skipped_missing_keypoints = 0
     skipped_missing_camera = 0
+    processed_records = 0
+    start_time = time.monotonic()
+    if total_records is None:
+        total_records = count_image_records(capture_dirs, envmap_mode)
+    if progress_label:
+        print_generation_progress(progress_label, 0, total_records, start_time)
 
-    with temporary_path.open("w", encoding="utf-8", newline="\n") as output:
-        output.write("@;reinterhand\n")
-        for capture_dir, camera_name, image_path in image_records(
-            capture_dirs, envmap_mode
-        ):
-            if capture_dir not in camera_params_cache:
-                camera_params_cache[capture_dir] = find_camera_params(capture_dir)
-            camera_params = camera_params_cache[capture_dir]
-            if camera_name not in camera_params:
-                skipped_missing_camera += 1
-                continue
+    records = iter(image_records(capture_dirs, envmap_mode))
+    batch_size = max(crop_workers * 2, 1) if cropped_images_dir is not None else 500
+    executor = (
+        ThreadPoolExecutor(max_workers=crop_workers)
+        if cropped_images_dir is not None else None
+    )
+    try:
+        with temporary_path.open("w", encoding="utf-8", newline="\n") as output:
+            output.write("@;reinterhand\n")
+            while True:
+                batch = list(islice(records, batch_size))
+                if not batch:
+                    break
 
-            frame_idx = int(image_path.stem)
-            joints = find_keypoints(capture_dir, frame_idx)
-            if joints is None:
-                skipped_missing_keypoints += 1
-                continue
-            try:
-                joints_21 = reinterhand_21_indices(joints)
-                projected = world_to_image(
-                    joints_21, camera_params[camera_name]
-                )
-            except (KeyError, ValueError, IndexError, TypeError):
-                skipped_missing_keypoints += 1
-                continue
+                prepared = []
+                for capture_dir, camera_name, image_path in batch:
+                    processed_records += 1
+                    if capture_dir not in camera_params_cache:
+                        camera_params_cache[capture_dir] = find_camera_params(capture_dir)
+                    camera_params = camera_params_cache[capture_dir]
+                    if camera_name not in camera_params:
+                        skipped_missing_camera += 1
+                        continue
 
-            fields = [relative_image_path(database_dir, image_path)]
-            for point in projected:
-                fields.extend(
-                    ("{:.3f}".format(float(point[0])), "{:.3f}".format(float(point[1])))
-                )
-            output.write(";".join(fields) + "\n")
-            image_count += 1
+                    frame_idx = int(image_path.stem)
+                    joints = find_keypoints(capture_dir, frame_idx)
+                    if joints is None:
+                        skipped_missing_keypoints += 1
+                        continue
+                    try:
+                        joints_21 = reinterhand_21_indices(joints)
+                        projected = world_to_image(
+                            joints_21, camera_params[camera_name]
+                        )
+                    except (KeyError, ValueError, IndexError, TypeError):
+                        skipped_missing_keypoints += 1
+                        continue
+
+                    if cropped_images_dir is not None:
+                        future = executor.submit(
+                            crop_image_and_annotations,
+                            database_dir,
+                            image_path,
+                            projected,
+                            cropped_images_dir,
+                            crop_width,
+                            crop_height,
+                            bbox_scale,
+                        )
+                        prepared.append((image_path, future))
+                    else:
+                        prepared.append((image_path, projected))
+
+                for image_path, prepared_result in prepared:
+                    annotation_projected = (
+                        prepared_result.result()
+                        if cropped_images_dir is not None
+                        else prepared_result
+                    )
+                    if annotation_projected is None:
+                        skipped_missing_keypoints += 1
+                        continue
+                    fields = [relative_image_path(database_dir, image_path)]
+                    for point in annotation_projected:
+                        fields.extend(
+                            ("{:.3f}".format(float(point[0])), "{:.3f}".format(float(point[1])))
+                        )
+                    output.write(";".join(fields) + "\n")
+                    image_count += 1
+
+                if progress_label:
+                    print_generation_progress(
+                        progress_label,
+                        processed_records,
+                        total_records,
+                        start_time,
+                    )
+    finally:
+        if executor is not None:
+            executor.shutdown(wait=True)
 
     temporary_path.replace(output_path)
+    if progress_label:
+        print_generation_progress(progress_label, total_records, total_records, start_time)
+        print()
     return image_count, skipped_missing_keypoints, skipped_missing_camera
 
 
 def main():
     args = parse_options()
+    if args.crop_workers <= 0:
+        raise ValueError("Crop workers must be positive.")
+    if args.cropped_images_dir and (
+            args.crop_width <= 0 or args.crop_height <= 0):
+        raise ValueError("Crop width and height must be positive.")
+    if args.crop_bbox_scale < 0:
+        raise ValueError("Crop bbox scale cannot be negative.")
     database_dir = args.database_dir.resolve()
     if not database_dir.is_dir():
         raise NotADirectoryError(
@@ -306,11 +501,35 @@ def main():
 
     train_path = output_dir / "reinterhand_train_annotations.txt"
     test_path = output_dir / "reinterhand_test_annotations.txt"
+    print("Counting images...")
+    train_total = count_image_records(train_captures, args.envmap_mode)
+    test_total = count_image_records(test_captures, args.envmap_mode)
+    print("Found {} train and {} test images.".format(train_total, test_total))
     train_stats = create_annotation_file(
-        database_dir, train_captures, args.envmap_mode, train_path
+        database_dir,
+        train_captures,
+        args.envmap_mode,
+        train_path,
+        args.cropped_images_dir.resolve() if args.cropped_images_dir else None,
+        args.crop_width,
+        args.crop_height,
+        args.crop_bbox_scale,
+        train_total,
+        "Train",
+        args.crop_workers,
     )
     test_stats = create_annotation_file(
-        database_dir, test_captures, args.envmap_mode, test_path
+        database_dir,
+        test_captures,
+        args.envmap_mode,
+        test_path,
+        args.cropped_images_dir.resolve() if args.cropped_images_dir else None,
+        args.crop_width,
+        args.crop_height,
+        args.crop_bbox_scale,
+        test_total,
+        "Test",
+        args.crop_workers,
     )
 
     print(
