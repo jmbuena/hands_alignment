@@ -4,7 +4,7 @@
   "regressor": "UNET",
   "backbone": "resnet18",
   "data": {
-    "database_dir": "/home10TB2/ReInterhand",
+    "database_dir": "/home/jmbuena/database/ReInterHand_Cropped",
     "width": 128,
     "height": 128,
     "num_workers": 8,
@@ -21,15 +21,18 @@
     "split_random_seed": 1
   },
   "training": {
-    "batch_size": 64,
+    "batch_size": 32,
     "epochs": 50,
     "patience": 20
   },
   "optimizer": {
     "name": "adamw",
-    "lr": 0.0001,
+    "lr": 0.0003,
     "weight_decay": 0.01,
-    "momentum": 0.9  },
+    "momentum": 0.9,
+    "lr_scheduler_patience": 7,
+    "lr_scheduler_factor": 0.5
+  },
   "model": {
     "transfer": true,
     "tune_fc_only": false,
@@ -73,6 +76,6 @@
     "monitor": "val_loss",
     "mode": "min",
     "save_last": true,
-    "save_top_k": 1
+    "save_top_k": 10
   }
 }

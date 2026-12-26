@@ -135,6 +135,12 @@ class HandsAlignment(Alignment):
         self.weight_decay = cfg('optimizer', 'weight_decay')
         self.optimizer_name = cfg('optimizer', 'name')
         self.optimizer_momentum = cfg('optimizer', 'momentum')
+        self.lr_scheduler_patience = optional_cfg(
+            7, 'optimizer', 'lr_scheduler_patience'
+        )
+        self.lr_scheduler_factor = optional_cfg(
+            0.5, 'optimizer', 'lr_scheduler_factor'
+        )
         self.width = cfg('data', 'width')
         self.height = cfg('data', 'height')
         if self.database in 'reinterhand':
@@ -331,7 +337,9 @@ class HandsAlignment(Alignment):
                          'lr': self.lr,
                          'weight_decay': self.weight_decay,
                          'optimizer': self.optimizer_name,
-                         'momentum': self.optimizer_momentum}
+                         'momentum': self.optimizer_momentum,
+                         'lr_scheduler_patience': self.lr_scheduler_patience,
+                         'lr_scheduler_factor': self.lr_scheduler_factor}
         regressors = {Regressor.ENCODER: LitEncoder,
                       Regressor.UNET: LitUNet}
 
@@ -349,7 +357,9 @@ class HandsAlignment(Alignment):
                 lr=self.lr,
                 weight_decay=self.weight_decay,
                 optimizer=self.optimizer_name,
-                momentum=self.optimizer_momentum
+                momentum=self.optimizer_momentum,
+                lr_scheduler_patience=self.lr_scheduler_patience,
+                lr_scheduler_factor=self.lr_scheduler_factor
             )
         else:
             ModelClass = regressors[self.regressor]

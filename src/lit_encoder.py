@@ -10,7 +10,7 @@ import torch.nn.functional as F
 import torchvision.models as models
 import pytorch_lightning as pl
 from torch.optim import SGD, Adam, AdamW
-from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch.optim.lr_scheduler import ReduceLROnPlateau
 from src.reinterhand_dataset import Backbone
 from src.utils import (
     draw_landmarks_on_tensor,
@@ -71,7 +71,7 @@ class LitEncoder(pl.LightningModule):
         Backbone.VIT: models.maxvit_t
     }
 
-    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True, lr=3e-4, weight_decay=1e-4, optimizer='adamw', momentum=0.9):
+    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True, lr=3e-4, weight_decay=1e-4, optimizer='adamw', momentum=0.9, lr_scheduler_patience=7, lr_scheduler_factor=0.5):
         super().__init__()
         self.num_classes = num_classes
         self.epochs = epochs
@@ -80,6 +80,8 @@ class LitEncoder(pl.LightningModule):
         self.weight_decay = weight_decay
         self.optimizer_name = optimizer.lower()
         self.optimizer_momentum = momentum
+        self.lr_scheduler_patience = lr_scheduler_patience
+        self.lr_scheduler_factor = lr_scheduler_factor
         self.validation_images = []
         # Encoder architecture
         self.model = self.encoders[backbone](weights='IMAGENET1K_V1' if transfer else None)
@@ -129,8 +131,22 @@ class LitEncoder(pl.LightningModule):
         if self.optimizer_name == 'sgd':
             optimizer_params['momentum'] = self.optimizer_momentum
         opt = optimizers[self.optimizer_name](self.parameters(), **optimizer_params)
-        scheduler = CosineAnnealingLR(opt, T_max=self.epochs)
-        return {'optimizer': opt, 'lr_scheduler': scheduler}
+        scheduler = ReduceLROnPlateau(
+            opt,
+            mode='min',
+            factor=self.lr_scheduler_factor,
+            patience=self.lr_scheduler_patience,
+            min_lr=1e-6,
+        )
+        return {
+            'optimizer': opt,
+            'lr_scheduler': {
+                'scheduler': scheduler,
+                'monitor': 'val_loss',
+                'interval': 'epoch',
+                'frequency': 1,
+            },
+        }
 
     def _step(self, batch):
         inputs = batch['img'].float()
@@ -202,7 +218,7 @@ class LitEncoder(pl.LightningModule):
         self.validation_images = []
 
     def on_validation_epoch_end(self):
-        lr = self.trainer.lr_scheduler_configs[0].scheduler.get_last_lr()[0]
+        lr = self.trainer.optimizers[0].param_groups[0]['lr']
         # Perform logging
         self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
         log_validation_landmarks(

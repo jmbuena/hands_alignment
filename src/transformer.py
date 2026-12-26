@@ -12,11 +12,11 @@ from src.lit_unet import LitUNet
 from src.lit_encoder import WingLoss
 from src.utils import draw_landmarks_on_tensor, log_training_landmarks
 from torch.optim import SGD, Adam, AdamW
-from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 
 class LitUnetTransformer(pl.LightningModule):
-    def __init__(self, unet_ckpt, num_classes, backbone, feature_map_size = 256, embedding_dim = 128, epochs=50, batch_size=32, lr=3e-4, weight_decay=0.01, optimizer='adamw', momentum=0.9):
+    def __init__(self, unet_ckpt, num_classes, backbone, feature_map_size = 256, embedding_dim = 128, epochs=50, batch_size=32, lr=3e-4, weight_decay=0.01, optimizer='adamw', momentum=0.9, lr_scheduler_patience=7, lr_scheduler_factor=0.5):
         super().__init__()
 
         # Hiperparámetros
@@ -24,6 +24,8 @@ class LitUnetTransformer(pl.LightningModule):
         self.weight_decay = weight_decay
         self.optimizer_name = optimizer.lower()
         self.optimizer_momentum = momentum
+        self.lr_scheduler_patience = lr_scheduler_patience
+        self.lr_scheduler_factor = lr_scheduler_factor
         self.epochs = epochs
         self.batch_size = batch_size
 
@@ -166,8 +168,22 @@ class LitUnetTransformer(pl.LightningModule):
         if self.optimizer_name == 'sgd':
             optimizer_params['momentum'] = self.optimizer_momentum
         opt = optimizers[self.optimizer_name](params, **optimizer_params)
-        scheduler = CosineAnnealingLR(opt, T_max=self.epochs)
-        return {'optimizer': opt, 'lr_scheduler': scheduler}
+        scheduler = ReduceLROnPlateau(
+            opt,
+            mode='min',
+            factor=self.lr_scheduler_factor,
+            patience=self.lr_scheduler_patience,
+            min_lr=1e-6,
+        )
+        return {
+            'optimizer': opt,
+            'lr_scheduler': {
+                'scheduler': scheduler,
+                'monitor': 'val_loss',
+                'interval': 'epoch',
+                'frequency': 1,
+            },
+        }
 
     def _step(self, batch):
         inputs = batch['img'].float()
@@ -216,7 +232,7 @@ class LitUnetTransformer(pl.LightningModule):
         self.log('val_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
 
     def on_validation_epoch_end(self):
-        lr = self.trainer.lr_scheduler_configs[0].scheduler.get_last_lr()[0]
+        lr = self.trainer.optimizers[0].param_groups[0]['lr']
         # Perform logging
         self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
 
