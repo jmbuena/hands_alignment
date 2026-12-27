@@ -10,7 +10,11 @@ import pytorch_lightning as pl
 from src.reinterhand_dataset import Backbone
 from src.lit_unet import LitUNet
 from src.lit_encoder import WingLoss
-from src.utils import draw_landmarks_on_tensor, log_training_landmarks
+from src.utils import (
+    draw_landmarks_on_tensor,
+    log_training_landmarks,
+    log_combined_losses,
+)
 from torch.optim import SGD, Adam, AdamW
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
@@ -28,6 +32,9 @@ class LitUnetTransformer(pl.LightningModule):
         self.lr_scheduler_factor = lr_scheduler_factor
         self.epochs = epochs
         self.batch_size = batch_size
+        self.train_loss_values = []
+        self.val_loss_values = []
+        self.combined_loss_history = {'epochs': [], 'train': [], 'val': []}
 
         unet = LitUNet.load_from_checkpoint(unet_ckpt, num_classes=num_classes, backbone=backbone)
         self.unet = unet.model
@@ -195,6 +202,7 @@ class LitUnetTransformer(pl.LightningModule):
 
     def training_step(self, batch, batch_idx):
         loss = self._step(batch)
+        self.train_loss_values.append(loss.detach())
         if batch_idx == 0:
             inputs = batch['img'].float()
             targets = batch['landmarks'].float()
@@ -226,15 +234,32 @@ class LitUnetTransformer(pl.LightningModule):
         self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
         return loss
 
+    def on_train_epoch_start(self):
+        self.train_loss_values = []
+
     def validation_step(self, batch, batch_idx):
         loss = self._step(batch)
+        self.val_loss_values.append(loss.detach())
         # Perform logging
         self.log('val_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
+
+    def on_validation_start(self):
+        self.val_loss_values = []
 
     def on_validation_epoch_end(self):
         lr = self.trainer.optimizers[0].param_groups[0]['lr']
         # Perform logging
         self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        if self.train_loss_values and self.val_loss_values:
+            train_loss = torch.stack(self.train_loss_values).mean().item()
+            val_loss = torch.stack(self.val_loss_values).mean().item()
+            log_combined_losses(
+                self.loggers,
+                train_loss,
+                val_loss,
+                self.current_epoch,
+                self.combined_loss_history,
+            )
 
     def test_step(self, batch, batch_idx):
         loss = self._step(batch)

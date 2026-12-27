@@ -16,6 +16,7 @@ from src.utils import (
     heatmaps_to_landmarks,
     log_training_landmarks,
     log_validation_landmarks,
+    log_combined_losses,
 )
 
 
@@ -77,8 +78,9 @@ class LitUNet(pl.LightningModule):
         self.lr_scheduler_patience = lr_scheduler_patience
         self.lr_scheduler_factor = lr_scheduler_factor
         self.validation_images = []
-        self.train_losses = []
-        self.validation_losses = []
+        self.train_loss_values = []
+        self.val_loss_values = []
+        self.combined_loss_history = {'epochs': [], 'train': [], 'val': []}
         # Using a pretrained UNet architecture
         self.model = smp.Unet(encoder_name='mit_b2' if backbone in [Backbone.VIT] else backbone.value, encoder_weights='imagenet' if transfer else None, encoder_depth=5, decoder_channels=list([256, 128, 96, 80, 64]), in_channels=3)
         # Replace final layer
@@ -144,7 +146,7 @@ class LitUNet(pl.LightningModule):
 
     def training_step(self, batch, batch_idx):
         loss = self._step(batch)
-        self.train_losses.append(loss.detach())
+        self.train_loss_values.append(loss.detach())
         if batch_idx == 0:
             inputs = batch['img'].float()
             targets = batch['heatmaps'].float()
@@ -183,23 +185,7 @@ class LitUNet(pl.LightningModule):
         return loss
 
     def on_train_epoch_start(self):
-        self.train_losses = []
-
-    def on_train_epoch_end(self):
-        if not self.train_losses:
-            return
-        train_loss = torch.stack(self.train_losses).mean().item()
-        for logger in self.loggers:
-            logger_name = '{}.{}'.format(
-                logger.__class__.__module__,
-                logger.__class__.__name__,
-            )
-            if 'TensorBoardLogger' in logger_name:
-                logger.experiment.add_scalar(
-                    'train_loss',
-                    train_loss,
-                    global_step=self.current_epoch,
-                )
+        self.train_loss_values = []
 
     def validation_step(self, batch, batch_idx):
         inputs = batch['img'].float()
@@ -207,7 +193,7 @@ class LitUNet(pl.LightningModule):
         mask = batch['mask'].float()
         heatmaps = self.model(inputs)
         loss = AdaptiveWingLoss()(heatmaps, targets, mask)
-        self.validation_losses.append(loss.detach())
+        self.val_loss_values.append(loss.detach())
 
         remaining = 5 - len(self.validation_images)
         if remaining > 0:
@@ -227,25 +213,22 @@ class LitUNet(pl.LightningModule):
 
     def on_validation_start(self):
         self.validation_images = []
-        self.validation_losses = []
+        self.val_loss_values = []
 
     def on_validation_epoch_end(self):
         lr = self.trainer.optimizers[0].param_groups[0]['lr']
         # Perform logging
         self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
-        if self.validation_losses:
-            val_loss = torch.stack(self.validation_losses).mean().item()
-            for logger in self.loggers:
-                logger_name = '{}.{}'.format(
-                    logger.__class__.__module__,
-                    logger.__class__.__name__,
-                )
-                if 'TensorBoardLogger' in logger_name:
-                    logger.experiment.add_scalar(
-                        'val_loss',
-                        val_loss,
-                        global_step=self.current_epoch,
-                    )
+        if self.train_loss_values and self.val_loss_values:
+            train_loss = torch.stack(self.train_loss_values).mean().item()
+            val_loss = torch.stack(self.val_loss_values).mean().item()
+            log_combined_losses(
+                self.loggers,
+                train_loss,
+                val_loss,
+                self.current_epoch,
+                self.combined_loss_history,
+            )
         log_validation_landmarks(
             self.loggers,
             self.validation_images,

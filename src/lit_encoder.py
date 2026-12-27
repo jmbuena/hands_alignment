@@ -16,6 +16,7 @@ from src.utils import (
     draw_landmarks_on_tensor,
     log_training_landmarks,
     log_validation_landmarks,
+    log_combined_losses,
 )
 
 
@@ -83,6 +84,9 @@ class LitEncoder(pl.LightningModule):
         self.lr_scheduler_patience = lr_scheduler_patience
         self.lr_scheduler_factor = lr_scheduler_factor
         self.validation_images = []
+        self.train_loss_values = []
+        self.val_loss_values = []
+        self.combined_loss_history = {'epochs': [], 'train': [], 'val': []}
         # Encoder architecture
         self.model = self.encoders[backbone](weights='IMAGENET1K_V1' if transfer else None)
         # Replace final layer
@@ -159,6 +163,7 @@ class LitEncoder(pl.LightningModule):
 
     def training_step(self, batch, batch_idx):
         loss = self._step(batch)
+        self.train_loss_values.append(loss.detach())
         if batch_idx == 0:
             inputs = batch['img'].float()
             targets = batch['landmarks'].float()
@@ -192,12 +197,16 @@ class LitEncoder(pl.LightningModule):
         self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
         return loss
 
+    def on_train_epoch_start(self):
+        self.train_loss_values = []
+
     def validation_step(self, batch, batch_idx):
         inputs = batch['img'].float()
         targets = batch['landmarks'].float()
         mask = batch['mask'].float()
         outputs = self.model(inputs).view(-1, self.num_classes, 2)
         loss = WingLoss()(outputs, targets, mask)
+        self.val_loss_values.append(loss.detach())
 
         remaining = 5 - len(self.validation_images)
         if remaining > 0:
@@ -216,11 +225,22 @@ class LitEncoder(pl.LightningModule):
 
     def on_validation_start(self):
         self.validation_images = []
+        self.val_loss_values = []
 
     def on_validation_epoch_end(self):
         lr = self.trainer.optimizers[0].param_groups[0]['lr']
         # Perform logging
         self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        if self.train_loss_values and self.val_loss_values:
+            train_loss = torch.stack(self.train_loss_values).mean().item()
+            val_loss = torch.stack(self.val_loss_values).mean().item()
+            log_combined_losses(
+                self.loggers,
+                train_loss,
+                val_loss,
+                self.current_epoch,
+                self.combined_loss_history,
+            )
         log_validation_landmarks(
             self.loggers,
             self.validation_images,
