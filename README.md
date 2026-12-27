@@ -66,13 +66,21 @@ Or select an explicit config:
 The experiment directory contains the config and receives TensorBoard logs,
 checkpoints, and other configured training outputs. See
 `experiments/example/config.json` for the available settings.
+To view logs for the UNet heatmap experiment from the `hands_alignment`
+directory, use the configured `logs` directory (note the plural):
+
+```
+tensorboard --logdir ./experiments/unet_heatmaps/logs
+```
+
 The `optimizer` section selects the optimizer with `name` (`adamw`, `adam`,
 or `sgd`) and configures learning rate, weight decay, and SGD momentum.
-For ReInterHand, `data.dataset_fraction` randomly selects that fraction of
-the training annotation rows; the remaining rows are used for validation.
-`data.split_random_seed` controls the selection. If `dataset_fraction` is
-omitted, `data.validation_fraction` retains the existing random train/validation
-split behavior.
+For ReInterHand, `data.dataset_fraction` randomly selects that fraction of the
+original annotation rows. `data.validation_fraction` then selects that fraction
+of the sampled subset for validation, with the remainder used for training.
+`data.split_random_seed` controls both the subset selection and the train/validation
+split. If `dataset_fraction` is omitted, `validation_fraction` is applied directly
+to the complete annotation dataset.
 ```
 > python test/hands_alignment_test.py --input-data test/example.tif --database wflw --gpu 0 --regressor encoder --backbone resnet50 --save-image
 ```

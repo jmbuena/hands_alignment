@@ -16,13 +16,13 @@
     "valid_shuffle": false,
     "drop_last": "single_sample",
     "valid_drop_last": false,
-    "dataset_fraction": 0.01,
-    "validation_fraction": 0.01,
+    "dataset_fraction": 0.25,
+    "validation_fraction": 0.1,
     "split_random_seed": 1
   },
   "training": {
     "batch_size": 32,
-    "epochs": 50,
+    "epochs": 100,
     "patience": 20
   },
   "optimizer": {
@@ -47,7 +47,7 @@
   "trainer": {
     "accelerator": "auto",
     "precision": "16-mixed",
-    "enable_progress_bar": false,
+    "enable_progress_bar": true,
     "deterministic": true,
     "gradient_clip_val": null
   },

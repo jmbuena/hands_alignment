@@ -4,6 +4,7 @@
 import os
 import sys
 import json
+import random
 from pathlib import Path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')))
 _framework_build_lib = Path(__file__).resolve().parents[2] / 'images_framework' / 'build' / 'lib'
@@ -25,8 +26,36 @@ from src.reinterhand_dataset import Mode, Regressor, Backbone, ReInterHandDatase
 
 import pytorch_lightning as pl
 from pytorch_lightning import loggers as pl_loggers
-from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
+from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping, TQDMProgressBar
 from pytorch_lightning.loggers import WandbLogger
+
+
+def _format_progress_time(seconds):
+    seconds = max(0, int(seconds or 0))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f'{hours:d}:{minutes:02d}:{seconds:02d}'
+    return f'{minutes:02d}:{seconds:02d}'
+
+
+class EpochProgressBar(TQDMProgressBar):
+    def get_metrics(self, trainer, model):
+        metrics = super().get_metrics(trainer, model)
+        progress_bar = getattr(self, 'train_progress_bar', None)
+        if progress_bar is not None:
+            total = progress_bar.total or 0
+            completed = progress_bar.n
+            remaining = max(total - completed, 0)
+            elapsed = progress_bar.format_dict.get('elapsed', 0)
+            rate = progress_bar.format_dict.get('rate') or 0
+            eta = remaining / rate if rate > 0 else 0
+            metrics.update({
+                'remaining': remaining,
+                'elapsed': _format_progress_time(elapsed),
+                'ETA': _format_progress_time(eta),
+            })
+        return metrics
 
 
 os.environ['PYTHONHASHSEED'] = '0'
@@ -173,37 +202,55 @@ class HandsAlignment(Alignment):
                 raise ValueError('Training and validation currently must use the same annotation file')
             dataset_fraction = data_config.get(
                 'dataset_fraction', data_config.get('train_fraction'))
+            try:
+                validation_fraction = float(
+                    data_config.get('validation_fraction', 0.1))
+            except (TypeError, ValueError) as error:
+                raise ValueError('validation_fraction must be numeric') from error
+            if not 0.0 < validation_fraction < 1.0:
+                raise ValueError('validation_fraction must be greater than 0 and less than 1')
+
+            # Build one dataset to determine the available rows, then sample
+            # and split deterministically.
+            full_dataset = make_dataset(anns_train, Mode.TRAIN)
+            all_indices = list(range(len(full_dataset)))
             if dataset_fraction is not None:
-                # Let each dataset deterministically partition the shared
-                # shuffled row indices; only the training dataset preloads
-                # images.
-                train_args = {
-                    'preload_images': preload_images,
-                    'dataset_fraction': dataset_fraction,
-                    'random_seed': random_seed,
-                }
-                valid_args = {
-                    'dataset_fraction': dataset_fraction,
-                    'random_seed': random_seed,
-                }
+                try:
+                    dataset_fraction = float(dataset_fraction)
+                except (TypeError, ValueError) as error:
+                    raise ValueError('dataset_fraction must be numeric') from error
+                if not 0.0 < dataset_fraction <= 1.0:
+                    raise ValueError('dataset_fraction must be greater than 0 and at most 1')
+
+                subset_count = max(1, int(len(all_indices) * dataset_fraction))
+                subset_count = min(subset_count, len(all_indices))
+                random.Random(random_seed).shuffle(all_indices)
+                split_indices = all_indices[:subset_count]
             else:
-                # No fraction was configured: create a temporary dataset only
-                # to obtain the number of annotation rows, then generate
-                # explicit disjoint train and validation row indices.
-                from sklearn.model_selection import train_test_split
-                full_dataset = make_dataset(anns_train, Mode.TRAIN)
-                train_indices, valid_indices = train_test_split(
-                    list(range(len(full_dataset))),
-                    test_size=data_config.get('validation_fraction', 0.1),
-                    random_state=random_seed,
-                    shuffle=True)
-                # Pass the explicit splits to each dataset so neither dataset
-                # depends on independently repeating the split calculation.
-                train_args = {
-                    'row_indices': train_indices,
-                    'preload_images': preload_images,
-                }
-                valid_args = {'row_indices': valid_indices}
+                split_indices = all_indices
+
+            if len(split_indices) < 2:
+                raise ValueError(
+                    'The selected dataset must contain at least two rows to create '
+                    'train and validation splits')
+            validation_count = max(1, int(np.ceil(len(split_indices) * validation_fraction)))
+            if validation_count >= len(split_indices):
+                raise ValueError(
+                    'validation_fraction leaves no rows for training in the selected '
+                    'dataset')
+
+            from sklearn.model_selection import train_test_split
+            train_indices, valid_indices = train_test_split(
+                split_indices,
+                test_size=validation_fraction,
+                random_state=random_seed,
+                shuffle=True)
+
+            train_args = {
+                'row_indices': train_indices,
+                'preload_images': preload_images,
+            }
+            valid_args = {'row_indices': valid_indices}
 
             dataset_specs = (
                 (anns_train, Mode.TRAIN, train_args),
@@ -263,7 +310,8 @@ class HandsAlignment(Alignment):
         tensorboard_config = self.experiment_config['logging']['tensorboard']
         if tensorboard_config['enabled']:
             loggers.append(pl_loggers.TensorBoardLogger(
-                save_dir=str(model_path / tensorboard_config['subdir']),
+                save_dir=str(model_path),
+                name=tensorboard_config['subdir'],
                 default_hp_metric=tensorboard_config['default_hp_metric']))
 
         if self.experiment_config['logging']['pcr']['enabled']:
@@ -304,7 +352,7 @@ class HandsAlignment(Alignment):
             deterministic=trainer_config['deterministic'],
             gradient_clip_val=trainer_config['gradient_clip_val'],
             logger=loggers,
-            callbacks=[early_callback, ckpt_callback])
+            callbacks=[EpochProgressBar(), early_callback, ckpt_callback])
         trainer.fit(
             model=self.model,
             train_dataloaders=dl_train,

@@ -105,16 +105,9 @@ class ReInterHandDataset(Dataset):
 
                 shuffled_indices = all_indices.copy()
                 random.Random(random_seed).shuffle(shuffled_indices)
-                training_count = int(len(shuffled_indices) * fraction)
-                if fraction < 1.0:
-                    training_count = max(1, training_count)
-                    training_count = min(training_count, len(shuffled_indices) - 1)
-                if mode is Mode.TRAIN:
-                    self.row_indices = shuffled_indices[:training_count]
-                elif mode is Mode.VALID:
-                    self.row_indices = shuffled_indices[training_count:]
-                else:
-                    self.row_indices = all_indices
+                subset_count = max(1, int(len(shuffled_indices) * fraction))
+                subset_count = min(subset_count, len(shuffled_indices))
+                self.row_indices = shuffled_indices[:subset_count]
             else:
                 self.row_indices = (
                     all_indices if row_indices is None else list(row_indices)
