@@ -48,6 +48,7 @@ class Mode(Enum):
 class Regressor(Enum):
     ENCODER = 'encoder'
     UNET = 'unet'
+    TRANSFORMER = 'transformer'
 
 
 class Backbone(Enum):
@@ -73,7 +74,8 @@ class ReInterHandDataset(Dataset):
     """
     def __init__(self, anns, indices, regressor, width, height, mode: Mode,
                  row_indices=None, database_dir=None, preload_images=0,
-                 dataset_fraction=None, train_fraction=None, random_seed=1):
+                 dataset_fraction=None, train_fraction=None, random_seed=1,
+                 is_pre_cropped=False):
         self.regressor = regressor
         self.indices = indices
         self.width = width
@@ -82,6 +84,7 @@ class ReInterHandDataset(Dataset):
         self.row_indices = None
         self.annotation_file = None
         self.database_dir = Path(database_dir) if database_dir else None
+        self.is_pre_cropped = is_pre_cropped
         self.row_offsets = None
         self.preload_images_limit = max(0, preload_images)
         self.preloaded_images = {}
@@ -182,27 +185,29 @@ class ReInterHandDataset(Dataset):
                     coordinates = np.asarray(fields[1:], dtype=np.float32).reshape(-1, 2)
                     if coordinates.shape != (len(self.indices), 2):
                         continue
-                    landmarks_bbox = self._landmarks_bbox(
-                        coordinates,
-                        np.ones(len(coordinates), dtype=np.float32),
-                        (0, 0, image.shape[1], image.shape[0]),
-                    )
                     rgb_image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
                     preload_sample = {
                         'img': rgb_image,
                         'landmarks': coordinates.copy(),
                     }
-                    preload_sample = CropBbox(
-                        preload_width,
-                        preload_height,
-                        0.3,
-                        bbox=landmarks_bbox,
-                    )(preload_sample)
+                    if not self.is_pre_cropped:
+                        landmarks_bbox = self._landmarks_bbox(
+                            coordinates,
+                            np.ones(len(coordinates), dtype=np.float32),
+                            (0, 0, image.shape[1], image.shape[0]),
+                        )
+                        preload_sample = CropBbox(
+                            preload_width,
+                            preload_height,
+                            0.3,
+                            bbox=landmarks_bbox,
+                        )(preload_sample)
                     self.preloaded_images[image_key] = {
                         'image': preload_sample['img'],
                         'landmarks': preload_sample['landmarks'],
                         'bbox': np.array(
-                            [0, 0, preload_width, preload_height],
+                            [0, 0, preload_sample['img'].shape[1],
+                             preload_sample['img'].shape[0]],
                             dtype=np.float32,
                         ),
                     }
@@ -441,61 +446,32 @@ class ReInterHandDataset(Dataset):
                   'landmarks': landmarks,
                   'mask': mask}
 
-        # Composes several transforms together
-        if self.mode is Mode.TRAIN:
-            ops = []
-            if not image_is_preloaded:
-                ops.append(CropBbox(
-                    int(self.width * 1.3),
-                    int(self.height * 1.3),
+        ops = []
+        if not image_is_preloaded:
+            ops.append(CropBbox(
+                    self.width,
+                    self.height,
                     0.3,
                     bbox=bbox,
                 ))
+
+        # Composes several transforms together in TRAIN. With VALID we
+        # do not do anything special.
+        if self.mode is Mode.TRAIN:
             ops.extend([
                 Illumination((0.1, 0.2, 0.2)),
-                RandomAffineComposed(max_scale=0.3, p_scale=0.5, max_angle=60, p_rot=0.5, p_trans=0.5),
-                RandomGaussianBlur(max_sigma=2.0, p=0.3),
-                CropBbox(
-                    self.width,
-                    self.height,
-                    0.0,
-                    bbox=(0, 0, int(self.width * 1.3), int(self.height * 1.3)),
-                ),
-                ImgPermute(),
+                RandomAffineComposed(max_scale=0.3, p_scale=0.5, 
+                                     max_angle=60, p_rot=0.5, p_trans=0.5),
+                RandomGaussianBlur(max_sigma=2.0, p=0.3)
+                ]
+                )
+
+        ops.extend([            
+            ImgPermute()
             ])
 
-            if self.regressor is Regressor.UNET:
-                ops.append(Heatmaps(3.0))
-
-        elif self.mode == Mode.VALID:
-            if image_is_preloaded:
-                ops = [
-                    CropBbox(
-                        self.width,
-                        self.height,
-                        0.0,
-                        bbox=(0, 0, int(self.width * 1.3), int(self.height * 1.3)),
-                    ),
-                    ImgPermute(),
-                ]
-            else:
-                ops = [CropBbox(self.width, self.height, 0.0, bbox=bbox), ImgPermute()]
-            if self.regressor is Regressor.UNET:
-                ops.append(Heatmaps(3.0))
-
-        else:
-            if image_is_preloaded:
-                ops = [
-                    CropBbox(
-                        self.width,
-                        self.height,
-                        0.0,
-                        bbox=(0, 0, int(self.width * 1.3), int(self.height * 1.3)),
-                    ),
-                    ImgPermute(),
-                ]
-            else:
-                ops = [CropBbox(self.width, self.height, 0.0, bbox=bbox), ImgPermute()]
+        if self.regressor is Regressor.UNET:
+            ops.append(Heatmaps(3.0))
 
         sample = transforms.Compose(ops)(sample)
 

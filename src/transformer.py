@@ -195,9 +195,10 @@ class LitUnetTransformer(pl.LightningModule):
     def _step(self, batch):
         inputs = batch['img'].float()
         targets = batch['landmarks'].float()
+        mask = batch['mask'].float()
         outputs = self(inputs)
         outputs = outputs / 255.0
-        loss = WingLoss()(outputs, targets)
+        loss = WingLoss()(outputs, targets, mask)
         return loss
 
     def training_step(self, batch, batch_idx):
@@ -223,15 +224,16 @@ class LitUnetTransformer(pl.LightningModule):
                 estimated_images.append(draw_landmarks_on_tensor(
                     image, prediction * image_size
                 ))
-            log_training_landmarks(
-                self.loggers,
-                annotated_images,
-                estimated_images,
-                self.current_epoch,
-                self.global_step,
-            )
+            if self.trainer.is_global_zero:
+                log_training_landmarks(
+                    self.loggers,
+                    annotated_images,
+                    estimated_images,
+                    self.current_epoch,
+                    self.global_step,
+                )
         # Perform logging
-        self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True, sync_dist=True)
         return loss
 
     def on_train_epoch_start(self):
@@ -241,7 +243,7 @@ class LitUnetTransformer(pl.LightningModule):
         loss = self._step(batch)
         self.val_loss_values.append(loss.detach())
         # Perform logging
-        self.log('val_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        self.log('val_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True, sync_dist=True)
 
     def on_validation_start(self):
         self.val_loss_values = []
@@ -249,8 +251,8 @@ class LitUnetTransformer(pl.LightningModule):
     def on_validation_epoch_end(self):
         lr = self.trainer.optimizers[0].param_groups[0]['lr']
         # Perform logging
-        self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
-        if self.train_loss_values and self.val_loss_values:
+        self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True, sync_dist=True)
+        if self.trainer.is_global_zero and self.train_loss_values and self.val_loss_values:
             train_loss = torch.stack(self.train_loss_values).mean().item()
             val_loss = torch.stack(self.val_loss_values).mean().item()
             log_combined_losses(

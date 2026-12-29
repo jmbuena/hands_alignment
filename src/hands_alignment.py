@@ -189,11 +189,13 @@ class HandsAlignment(Alignment):
         preload_images = self.experiment_config['data'].get('preload_images', 0)
         data_config = self.experiment_config['data']
         random_seed = data_config.get('split_random_seed', 1)
+        is_pre_cropped = data_config.get('is_pre_cropped', False)
 
         def make_dataset(annotations, mode, **dataset_kwargs):
             return ReInterHandDataset(
                 annotations, self.indices, self.regressor, self.width, self.height,
-                mode, database_dir=database_dir, **dataset_kwargs)
+                mode, database_dir=database_dir,
+                is_pre_cropped=is_pre_cropped, **dataset_kwargs)
 
         if isinstance(anns_train, (str, Path)) and isinstance(anns_valid, (str, Path)):
             # File-based train and validation inputs are split from the same
@@ -343,16 +345,20 @@ class HandsAlignment(Alignment):
             save_last=checkpoint_config['save_last'],
             save_top_k=checkpoint_config['save_top_k'])
         trainer_config = self.experiment_config['trainer']
+        callbacks = [early_callback, ckpt_callback]
+        if trainer_config['enable_progress_bar']:
+            callbacks.insert(0, EpochProgressBar())
         trainer = pl.Trainer(
             accelerator=trainer_config['accelerator'],
             devices=self.gpus,
+            strategy=trainer_config.get('strategy'),
             enable_progress_bar=trainer_config['enable_progress_bar'],
             max_epochs=self.epochs,
             precision=trainer_config['precision'],
             deterministic=trainer_config['deterministic'],
             gradient_clip_val=trainer_config['gradient_clip_val'],
             logger=loggers,
-            callbacks=[EpochProgressBar(), early_callback, ckpt_callback])
+            callbacks=callbacks)
         trainer.fit(
             model=self.model,
             train_dataloaders=dl_train,

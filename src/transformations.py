@@ -39,11 +39,14 @@ class CropBbox:
         bbox = self.bbox if self.bbox is not None else np.asarray(sample['bbox'], dtype=np.float32)
         bbox_width = bbox[2]-bbox[0]
         bbox_height = bbox[3]-bbox[1]
+
         # Squared bbox required
         max_size = max(bbox_width, bbox_height)
-        shift = (float(max_size-bbox_width)/2.0, float(max_size-bbox_height)/2.0)
+        shift = (float(max_size-bbox_width)/2.0, 
+                 float(max_size-bbox_height)/2.0)
         bbox_squared = (bbox[0]-shift[0], bbox[1]-shift[1], 
                         bbox[2]+shift[0], bbox[3]+shift[1])
+        
         # import copy
         # aux = copy.deepcopy(sample['img'])
         # cv2.rectangle(aux, (int(bbox[0]), int(bbox[1])), (int(bbox[2]), int(bbox[3])), (0, 255, 0))

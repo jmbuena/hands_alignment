@@ -72,7 +72,14 @@ class LitEncoder(pl.LightningModule):
         Backbone.VIT: models.maxvit_t
     }
 
-    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True, lr=3e-4, weight_decay=1e-4, optimizer='adamw', momentum=0.9, lr_scheduler_patience=7, lr_scheduler_factor=0.5):
+    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, 
+                 transfer=True, 
+                 tune_fc_only=True, 
+                 lr=3e-4, weight_decay=1e-4, 
+                 optimizer='adamw', 
+                 momentum=0.9, 
+                 lr_scheduler_patience=7, 
+                 lr_scheduler_factor=0.5):
         super().__init__()
         self.num_classes = num_classes
         self.epochs = epochs
@@ -186,15 +193,16 @@ class LitEncoder(pl.LightningModule):
                 estimated_images.append(draw_landmarks_on_tensor(
                     image, prediction * image_size
                 ))
-            log_training_landmarks(
-                self.loggers,
-                annotated_images,
-                estimated_images,
-                self.current_epoch,
-                self.global_step,
-            )
+            if self.trainer.is_global_zero:
+                log_training_landmarks(
+                    self.loggers,
+                    annotated_images,
+                    estimated_images,
+                    self.current_epoch,
+                    self.global_step,
+                )
         # Perform logging
-        self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True, sync_dist=True)
         return loss
 
     def on_train_epoch_start(self):
@@ -221,7 +229,7 @@ class LitEncoder(pl.LightningModule):
                     draw_landmarks_on_tensor(image, landmarks)
                 )
         # Perform logging
-        self.log('val_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        self.log('val_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True, sync_dist=True)
 
     def on_validation_start(self):
         self.validation_images = []
@@ -230,8 +238,8 @@ class LitEncoder(pl.LightningModule):
     def on_validation_epoch_end(self):
         lr = self.trainer.optimizers[0].param_groups[0]['lr']
         # Perform logging
-        self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
-        if self.train_loss_values and self.val_loss_values:
+        self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True, sync_dist=True)
+        if self.trainer.is_global_zero and self.train_loss_values and self.val_loss_values:
             train_loss = torch.stack(self.train_loss_values).mean().item()
             val_loss = torch.stack(self.val_loss_values).mean().item()
             log_combined_losses(
@@ -241,12 +249,13 @@ class LitEncoder(pl.LightningModule):
                 self.current_epoch,
                 self.combined_loss_history,
             )
-        log_validation_landmarks(
-            self.loggers,
-            self.validation_images,
-            self.current_epoch,
-            self.global_step,
-        )
+        if self.trainer.is_global_zero:
+            log_validation_landmarks(
+                self.loggers,
+                self.validation_images,
+                self.current_epoch,
+                self.global_step,
+            )
         self.validation_images = []
 
     def test_step(self, batch, batch_idx):

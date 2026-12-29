@@ -67,7 +67,16 @@ class LitUNet(pl.LightningModule):
     """
     Pytorch Lightning wrapper to turn an encoder-decoder into a heatmap regressor.
     """
-    def __init__(self, num_classes, backbone, epochs=100, batch_size=16, transfer=True, tune_fc_only=True, lr=3e-4, weight_decay=0.05, optimizer='adamw', momentum=0.9, lr_scheduler_patience=7, lr_scheduler_factor=0.5):
+    def __init__(self, num_classes, backbone, 
+                 epochs=100, 
+                 batch_size=16, 
+                 transfer=True, 
+                 tune_fc_only=True, 
+                 lr=3e-4, weight_decay=0.05, 
+                 optimizer='adamw', 
+                 momentum=0.9, 
+                 lr_scheduler_patience=7, 
+                 lr_scheduler_factor=0.5):
         super().__init__()
         self.epochs = epochs
         self.batch_size = batch_size
@@ -82,7 +91,9 @@ class LitUNet(pl.LightningModule):
         self.val_loss_values = []
         self.combined_loss_history = {'epochs': [], 'train': [], 'val': []}
         # Using a pretrained UNet architecture
-        self.model = smp.Unet(encoder_name='mit_b2' if backbone in [Backbone.VIT] else backbone.value, encoder_weights='imagenet' if transfer else None, encoder_depth=5, decoder_channels=list([256, 128, 96, 80, 64]), in_channels=3)
+        self.model = smp.Unet(encoder_name='mit_b2' 
+                              if backbone in [Backbone.VIT] else backbone.value, encoder_weights='imagenet' 
+                              if transfer else None, encoder_depth=5, decoder_channels=list([256, 128, 96, 80, 64]), in_channels=3)
         # Replace final layer
         self.model.segmentation_head = nn.Conv2d(64, num_classes, kernel_size=(1, 1))
 
@@ -173,15 +184,19 @@ class LitUNet(pl.LightningModule):
                         image.shape[1],
                     ),
                 ))
-            log_training_landmarks(
-                self.loggers,
-                annotated_images,
-                estimated_images,
-                self.current_epoch,
-                self.global_step,
-            )
+            if self.trainer.is_global_zero:
+                log_training_landmarks(
+                    self.loggers,
+                    annotated_images,
+                    estimated_images,
+                    self.current_epoch,
+                    self.global_step,
+                )
         # Perform logging
-        self.log('train_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        self.log(
+            'train_loss', loss, batch_size=self.batch_size,
+            on_step=False, on_epoch=True, sync_dist=True,
+        )
         return loss
 
     def on_train_epoch_start(self):
@@ -209,7 +224,10 @@ class LitUNet(pl.LightningModule):
                     draw_landmarks_on_tensor(image, landmarks)
                 )
         # Perform logging
-        self.log('val_loss', loss, batch_size=self.batch_size, on_step=False, on_epoch=True)
+        self.log(
+            'val_loss', loss, batch_size=self.batch_size,
+            on_step=False, on_epoch=True, sync_dist=True,
+        )
 
     def on_validation_start(self):
         self.validation_images = []
@@ -218,8 +236,11 @@ class LitUNet(pl.LightningModule):
     def on_validation_epoch_end(self):
         lr = self.trainer.optimizers[0].param_groups[0]['lr']
         # Perform logging
-        self.log('learning_rate', lr, batch_size=self.batch_size, on_step=False, on_epoch=True)
-        if self.train_loss_values and self.val_loss_values:
+        self.log(
+            'learning_rate', lr, batch_size=self.batch_size,
+            on_step=False, on_epoch=True, sync_dist=True,
+        )
+        if self.trainer.is_global_zero and self.train_loss_values and self.val_loss_values:
             train_loss = torch.stack(self.train_loss_values).mean().item()
             val_loss = torch.stack(self.val_loss_values).mean().item()
             log_combined_losses(
@@ -229,12 +250,13 @@ class LitUNet(pl.LightningModule):
                 self.current_epoch,
                 self.combined_loss_history,
             )
-        log_validation_landmarks(
-            self.loggers,
-            self.validation_images,
-            self.current_epoch,
-            self.global_step,
-        )
+        if self.trainer.is_global_zero:
+            log_validation_landmarks(
+                self.loggers,
+                self.validation_images,
+                self.current_epoch,
+                self.global_step,
+            )
         self.validation_images = []
 
     def test_step(self, batch, batch_idx):
