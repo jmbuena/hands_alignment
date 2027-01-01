@@ -206,7 +206,8 @@ class ReInterHandDataset(Dataset):
                         'image': preload_sample['img'],
                         'landmarks': preload_sample['landmarks'],
                         'bbox': np.array(
-                            [0, 0, preload_sample['img'].shape[1],
+                            [0, 0, 
+                             preload_sample['img'].shape[1],
                              preload_sample['img'].shape[0]],
                             dtype=np.float32,
                         ),
@@ -438,6 +439,7 @@ class ReInterHandDataset(Dataset):
         # This is memory efficient because all the images are not stored in the memory at once but read as required
         if not image_is_preloaded:
             image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+            
         sample = {'filepath': filepath,
                   'img': image,
                   'idx_img': 0,
