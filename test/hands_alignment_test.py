@@ -83,6 +83,12 @@ def parse_options():
     parser.add_argument('--metrics-output-dir',
                         default='output/metrics_test_images',
                         help='Directory for metric visualizations.')
+    parser.add_argument(
+        '--max-images-to-save',
+        type=int,
+        default=100,
+        help='Maximum number of metric visualization images to save (0 disables image saving).',
+    )
     parser.add_argument('--metrics', action='store_true',
                         help='Compute EPE and PCK for a test annotation file.')
     args, unknown = parser.parse_known_args()
@@ -101,6 +107,8 @@ def parse_options():
     save_image = args.save_image
     if args.metrics and not args.anns_file:
         parser.error('--metrics requires --anns-file')
+    if args.max_images_to_save < 0:
+        parser.error('--max-images-to-save must be non-negative')
     return (
         experiment_args + unknown,
         input_data,
@@ -111,6 +119,7 @@ def parse_options():
         args.dataset,
         args.metrics_output_dir,
         args.heatmap_coordinates,
+        args.max_images_to_save,
     )
 
 
@@ -246,7 +255,7 @@ def save_metric_visualization(filepath, predictions, epe, pck, output_dir):
 
 
 def run_dataset_metrics(hands_alignment, annotations_file, dataset_name,
-                        output_dir, coordinate_method):
+                        output_dir, coordinate_method, max_images_to_save):
     if hands_alignment.regressor is not Regressor.UNET:
         raise ValueError('EPE/PCK metrics are currently available for UNET only')
 
@@ -312,6 +321,7 @@ def run_dataset_metrics(hands_alignment, annotations_file, dataset_name,
         desc='Testing images',
         unit='image',
     )
+    saved_images = 0
     with torch.no_grad(), metrics_file.open('a', encoding='utf-8') as metrics:
         for batch in dataloader:
             outputs = hands_alignment.model(
@@ -372,13 +382,15 @@ def run_dataset_metrics(hands_alignment, annotations_file, dataset_name,
                 )
                 epe_values.append(epe)
                 pck_values.append(pck)
-                save_metric_visualization(
-                    filepath,
-                    predictions,
-                    epe,
-                    pck,
-                    output_dir,
-                )
+                if saved_images < max_images_to_save:
+                    save_metric_visualization(
+                        filepath,
+                        predictions,
+                        epe,
+                        pck,
+                        output_dir,
+                    )
+                    saved_images += 1
                 metrics.write('{}\t{:.6f}\t{:.6f}\n'.format(
                     image_names_by_path[str(Path(filepath).resolve())],
                     epe,
@@ -454,6 +466,7 @@ def main():
         dataset_name,
         metrics_output_dir,
         heatmap_coordinates,
+        max_images_to_save,
     ) = parse_options()
 
     # Determine if we get the images from a camera, video or directory
@@ -499,6 +512,7 @@ def main():
             selected_dataset,
             metrics_output_dir,
             heatmap_coordinates,
+            max_images_to_save,
         )
         print('End of hands_alignment_test')
         return

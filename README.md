@@ -59,6 +59,10 @@ original image coordinate units. PCK uses the default threshold of 20% of
 the corresponding hand width (`PCK@0.2`), with separate right and left hand
 width thresholds.
 
+Metric visualizations are limited to 100 images by default. Use
+`--max-images-to-save` to change the limit; set it to `0` to disable metric
+image saving while still computing and reporting metrics.
+
 Metric dataset support is extensible: a new dataset adapter must inherit
 `MetricDatasetAdapter`, implement ground-truth loading, test dataset creation,
 and PCK threshold calculation, and then be registered with
