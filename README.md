@@ -39,6 +39,31 @@ usage: hands_alignment_test.py [-h] [--input-data INPUT_DATA] [--show-viewer] [-
 * Use the --show-viewer option to show results visually.
 
 * Use the --save-image option to save the processed images.
+
+UNet test predictions can also be evaluated against a test annotation file
+using mean end-point error (EPE) and percentage of correct keypoints (PCK):
+
+```
+> cd hands_alignment
+> python test/hands_alignment_test.py \
+    --anns-file data/reinterhand/reinterhand_test_annotations.txt \
+    --metrics \
+    --dataset reinterhand \
+    --experiment <experiment-name>
+```
+
+`--dataset` selects the metrics dataset adapter. If it is omitted, the
+adapter named by the experiment's `database` setting is used. The
+`reinterhand` adapter is currently registered. EPE is reported in the
+original image coordinate units. PCK uses the default threshold of 20% of
+the corresponding hand width (`PCK@0.2`), with separate right and left hand
+width thresholds.
+
+Metric dataset support is extensible: a new dataset adapter must inherit
+`MetricDatasetAdapter`, implement ground-truth loading, test dataset creation,
+and PCK threshold calculation, and then be registered with
+`register_metric_dataset_adapter()`. The adapter name can then be supplied
+through `--dataset`.
 ```
 usage: Alignment --database DATABASE
 ```

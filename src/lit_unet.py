@@ -13,7 +13,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 from src.reinterhand_dataset import Backbone
 from src.utils import (
     draw_landmarks_on_tensor,
-    heatmaps_to_landmarks,
+    heatmaps_to_argmax_coordinates,
     log_training_landmarks,
     log_validation_landmarks,
     log_combined_losses,
@@ -170,7 +170,7 @@ class LitUNet(pl.LightningModule):
                     predictions[:5].detach().cpu()):
                 annotated_images.append(draw_landmarks_on_tensor(
                     image,
-                    heatmaps_to_landmarks(
+                    heatmaps_to_argmax_coordinates(
                         target_heatmaps,
                         image.shape[2],
                         image.shape[1],
@@ -178,7 +178,7 @@ class LitUNet(pl.LightningModule):
                 ))
                 estimated_images.append(draw_landmarks_on_tensor(
                     image,
-                    heatmaps_to_landmarks(
+                    heatmaps_to_argmax_coordinates(
                         predicted_heatmaps,
                         image.shape[2],
                         image.shape[1],
@@ -215,7 +215,7 @@ class LitUNet(pl.LightningModule):
             for image, predicted_heatmaps in zip(
                     inputs[:remaining].detach().cpu(),
                     heatmaps[:remaining].detach().cpu()):
-                landmarks = heatmaps_to_landmarks(
+                landmarks = heatmaps_to_argmax_coordinates(
                     predicted_heatmaps,
                     image.shape[2],
                     image.shape[1],
