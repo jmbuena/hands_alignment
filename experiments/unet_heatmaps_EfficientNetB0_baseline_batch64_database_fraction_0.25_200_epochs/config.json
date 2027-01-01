@@ -1,0 +1,83 @@
+{
+  "database": "reinterhand",
+  "gpu": [1],
+  "regressor": "UNET",
+  "backbone": "efficientnet-b0",
+  "data": {
+    "database_dir": "/home/jmbuena/database/ReInterHand_Cropped",
+    "is_pre_cropped": true,
+    "width": 128,
+    "height": 128,
+    "num_workers": 8,
+    "persistent_workers": true,
+    "prefetch_factor": 2,
+    "preload_images": 0,
+    "pin_memory": true,
+    "train_shuffle": true,
+    "valid_shuffle": false,
+    "drop_last": "single_sample",
+    "valid_drop_last": false,
+    "dataset_fraction": 0.25,
+    "validation_fraction": 0.1,
+    "split_random_seed": 1
+  },
+  "training": {
+    "batch_size": 64,
+    "epochs": 200,
+    "patience": 20
+  },
+  "optimizer": {
+    "name": "adamw",
+    "lr": 0.000424264,
+    "weight_decay": 0.01,
+    "momentum": 0.9,
+    "lr_scheduler_patience": 7,
+    "lr_scheduler_factor": 0.5
+  },
+  "model": {
+    "transfer": true,
+    "tune_fc_only": false,
+    "summary": {
+      "depth": 5,
+      "columns": ["input_size", "output_size", "num_params", "kernel_size"]
+    }
+  },
+  "runtime": {
+    "float32_matmul_precision": "medium"
+  },
+  "trainer": {
+    "accelerator": "auto",
+    "strategy": "auto",
+    "precision": "16-mixed",
+    "enable_progress_bar": true,
+    "deterministic": true,
+    "gradient_clip_val": null
+  },
+  "logging": {
+    "tensorboard": {
+      "enabled": true,
+      "subdir": "logs",
+      "default_hp_metric": false
+    },
+    "pcr": {
+      "enabled": true
+    },
+    "wandb": {
+      "enabled": false,
+      "project": null,
+      "entity": null,
+      "name": null,
+      "config": null
+    }
+  },
+  "checkpoints": {
+    "dir": "ckpt",
+    "resume": "last.ckpt",
+    "test_checkpoint": "best.ckpt",
+    "filename": "{epoch}-{val_loss:.5f}",
+    "monitor": "val_loss",
+    "mode": "min",
+    "save_last": true,
+    "save_top_k": 10
+  }
+}
