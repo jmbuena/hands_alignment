@@ -32,6 +32,8 @@ import argparse
 import numpy as np
 import importlib.util
 import torch
+import matplotlib.pyplot as plt
+from sklearn.metrics.pairwise import euclidean_distances
 from tqdm import tqdm
 from scipy.spatial.transform import Rotation
 from pcr_framework.src.constants import Modes
@@ -43,6 +45,7 @@ from pcr_framework.src.utils import load_geoimage
 from pcr_framework.regression.alignment.landmarks import lps
 from torch.utils.data import DataLoader
 from src.utils import (
+    draw_landmarks,
     heatmaps_to_argmax_coordinates,
     heatmaps_to_expected_coordinates,
 )
@@ -223,11 +226,7 @@ def save_metric_visualization(filepath, predictions, epe, pck, output_dir):
     height, width = image.shape[:2]
     predictions = np.asarray(predictions, dtype=np.float32).copy()
 
-    radius = max(1, min(width, height) // 128)
-    for index, point in enumerate(predictions):
-        x, y = np.rint(point).astype(int)
-        color = (0, 255, 0) if index < 21 else (0, 0, 255)
-        cv2.circle(image, (x, y), radius, color, -1)
+    draw_landmarks(image, predictions)
 
     text = 'EPE: {:.2f}  PCK: {:.2f}%'.format(epe, pck)
     cv2.putText(
@@ -252,6 +251,18 @@ def save_metric_visualization(filepath, predictions, epe, pck, output_dir):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(destination), image):
         raise OSError('Could not save metric visualization: {}'.format(destination))
+
+
+def save_epe_boxplot(epe_values, output_dir):
+    figure, axis = plt.subplots()
+    axis.boxplot(epe_values, vert=True, patch_artist=True)
+    axis.set_title('EPE distribution')
+    axis.set_ylabel('EPE')
+    axis.set_xticklabels(['Test'])
+    figure.tight_layout()
+    destination = Path(output_dir) / 'epe_boxplot.eps'
+    figure.savefig(destination, format='eps')
+    plt.close(figure)
 
 
 def run_dataset_metrics(hands_alignment, annotations_file, dataset_name,
@@ -370,10 +381,10 @@ def run_dataset_metrics(hands_alignment, annotations_file, dataset_name,
                     predictions = predictions / scale + bbox_enlarged[:2]
 
                 ground_truth = ground_truth_by_image[str(Path(filepath).resolve())]
-                distances = np.linalg.norm(
-                    ground_truth - predictions,
-                    axis=1,
-                )
+                distances = euclidean_distances(
+                    ground_truth,
+                    predictions,
+                ).diagonal()
                 epe = float(distances.mean())
                 pck = compute_pck(
                     ground_truth,
@@ -401,8 +412,19 @@ def run_dataset_metrics(hands_alignment, annotations_file, dataset_name,
 
     if not epe_values:
         raise RuntimeError('No test samples were evaluated')
-    print('EPE medio: {:.2f}'.format(float(np.mean(epe_values))))
-    print('PCK medio: {:.2f}'.format(float(np.mean(pck_values))))
+    save_epe_boxplot(epe_values, output_dir)
+    average_epe = float(np.mean(epe_values))
+    average_pck = float(np.mean(pck_values))
+    statistics_file = output_dir / 'statistics.txt'
+    statistics_file.write_text(
+        'Average EPE: {:.6f}\nAverage PCK: {:.6f}%\n'.format(
+            average_epe,
+            average_pck,
+        ),
+        encoding='utf-8',
+    )
+    print('EPE medio: {:.2f}'.format(average_epe))
+    print('PCK medio: {:.2f}'.format(average_pck))
 
 
 def process_frame(composite, filename, show_viewer, save_image, viewer, delay, dirname):

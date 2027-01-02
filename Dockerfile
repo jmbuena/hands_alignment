@@ -29,4 +29,4 @@ ENV PATH /home/username/conda/envs/hands/bin:/home/username/conda/bin:$PATH
 # Make RUN commands use the new environment (source activate hands)
 SHELL ["conda", "run", "-n", "hands", "/bin/bash", "-c"]
 # Install dependencies
-RUN pip install pcr-framework tqdm scikit-learn torch pytorch-lightning torchvision torchinfo tensorboard segmentation-models-pytorch
+RUN pip install pcr-framework tqdm scikit-learn matplotlib torch pytorch-lightning torchvision torchinfo tensorboard segmentation-models-pytorch
